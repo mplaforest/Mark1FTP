@@ -44,6 +44,15 @@ bool RemoteBrowserWidget::doRename(const QString &path, const QString &newName, 
 }
 
 bool RemoteBrowserWidget::doDelete(const QString &path, bool isDirectory, QString &error) {
+    // isDirectory reflects a symlink's resolved TARGET type (see RemoteEntry) so
+    // navigation/icons work - but removing a symlink always uses the file-delete command
+    // regardless of what it points to (standard Unix unlink semantics: rmdir refuses a
+    // symlink even to an empty directory). Re-checking by name here, rather than changing
+    // what doDelete's own isDirectory parameter means, keeps every other caller/override
+    // of this exact same virtual untouched.
+    QString name = QFileInfo(path).fileName();
+    if (m_model->isSymlink(name))
+        isDirectory = false;
     return m_client && m_client->deleteEntry(path, isDirectory, error);
 }
 
@@ -64,9 +73,16 @@ void RemoteBrowserWidget::handleDroppedLocalFiles(const QStringList &paths) {
 
 void RemoteBrowserWidget::populateExtraContextMenuActions(QMenu &menu, const QModelIndex &index,
                                                            bool hasSelection) {
-    if (!hasSelection || model()->isDirectoryAt(index.row()))
+    if (!hasSelection)
         return;
     QString name = model()->nameAt(index.row());
+    // A symlink still offers Download even when it's showing as a "folder" - FTP (unlike
+    // SFTP) has no cheap way to resolve what a symlink actually points to, so that's a
+    // guess (see RemoteEntry's comment); if it turns out to really be a symlink to a file,
+    // this is the only way to still get at it.
+    bool offerDownload = !model()->isDirectoryAt(index.row()) || m_model->isSymlink(name);
+    if (!offerDownload)
+        return;
     QAction *downloadAction = menu.addAction("Download...");
     // Downloading is still single-file only - disabled rather than silently downloading
     // just the row that happened to be right-clicked, same reasoning as Rename above.

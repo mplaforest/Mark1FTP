@@ -10,7 +10,14 @@
 // directory entry so RemoteEntryModel/LocalEntryModel can share column logic.
 struct RemoteEntry {
     QString name;
+    // For a symlink, this is the TARGET's type where that could actually be determined
+    // (SFTP resolves it via a real stat call; FTP's classic LIST text has no equivalent, so
+    // a symlink there is simply assumed navigable - see CurlFtpClient's parsers) - not the
+    // symlink entry's own (always file-like) type. Navigation/icon logic should keep using
+    // this; code that needs the raw "is this literally a symlink" fact (e.g. choosing the
+    // right delete command) should check isSymlink instead.
     bool isDirectory = false;
+    bool isSymlink = false;
     qint64 size = 0;
     QDateTime modified;
     QString permissions; // raw unix-style "rwxr-xr-x", or empty if the server/protocol

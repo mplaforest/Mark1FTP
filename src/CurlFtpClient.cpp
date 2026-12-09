@@ -67,7 +67,14 @@ bool parseUnixListLine(const QString &line, RemoteEntry &entry) {
     if (!match.hasMatch())
         return false;
 
-    entry.isDirectory = match.captured(1) == "d";
+    // Classic LIST text has no clean way to ask "what does this symlink point to" without
+    // an extra round trip per entry (no equivalent to SFTP's stat_ex) - so a symlink is
+    // simply assumed navigable as a directory, which is what every real-world report of
+    // "can't open this symlinked folder" actually wants. isSymlink is tracked separately so
+    // deletion can still choose the right command regardless of this guess (see
+    // RemoteBrowserWidget::doDelete).
+    entry.isSymlink = match.captured(1) == "l";
+    entry.isDirectory = match.captured(1) == "d" || entry.isSymlink;
     entry.permissions = match.captured(2);
     entry.size = match.captured(3).toLongLong();
     entry.name = match.captured(5);
@@ -113,9 +120,18 @@ bool parseMlsdLine(const QString &line, RemoteEntry &entry) {
             continue;
         QString key = fact.left(eq).trimmed().toLower();
         QString value = fact.mid(eq + 1).trimmed();
-        if (key == "type")
-            entry.isDirectory = (value == "dir" || value == "cdir" || value == "pdir");
-        else if (key == "size")
+        if (key == "type") {
+            QString typeValue = value.toLower();
+            entry.isDirectory = (typeValue == "dir" || typeValue == "cdir" || typeValue == "pdir");
+            // Most MLSD servers already resolve symlinks and just report "dir"/"file"
+            // directly, but RFC 3659 also allows an unresolved "OS.unix=slink:<target>"
+            // fact - handled the same way as the classic-LIST case above (assumed
+            // navigable, since there's nothing here to resolve it against either).
+            if (typeValue.startsWith("os.unix=slink")) {
+                entry.isSymlink = true;
+                entry.isDirectory = true;
+            }
+        } else if (key == "size")
             entry.size = value.toLongLong();
         else if (key == "modify")
             entry.modified = QDateTime::fromString(value, "yyyyMMddHHmmss");

@@ -54,6 +54,14 @@ bool RemoteEntryModel::isDirectoryAt(int row) const {
     return i >= 0 && i < (int)m_entries.size() && m_entries[i].isDirectory;
 }
 
+bool RemoteEntryModel::isSymlink(const QString &name) const {
+    for (const RemoteEntry &entry : m_entries) {
+        if (entry.name == name)
+            return entry.isSymlink;
+    }
+    return false;
+}
+
 QString RemoteEntryModel::nameAt(int row) const {
     if (isParentEntryAt(row))
         return "..";

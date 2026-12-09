@@ -23,6 +23,13 @@ public:
     QString nameAt(int row) const override;
     bool isParentEntryAt(int row) const override;
 
+    // Looked up by name rather than row - RemoteBrowserWidget::doDelete only has the
+    // already-combined path at that point, not the row it came from. A symlink's isDirectory
+    // reflects its (possibly guessed, see RemoteEntry) TARGET type, which is the wrong thing
+    // to delete-command-select on - the link itself is always file-like regardless of what
+    // it points to.
+    bool isSymlink(const QString &name) const;
+
 private:
     std::vector<RemoteEntry> m_entries;
     bool m_hasParent = false;

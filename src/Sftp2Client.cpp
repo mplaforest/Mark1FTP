@@ -144,6 +144,21 @@ bool Sftp2Client::listDirectory(const QString &path, std::vector<RemoteEntry> &o
         RemoteEntry entry;
         entry.name = name;
         entry.isDirectory = LIBSSH2_SFTP_S_ISDIR(attrs.permissions);
+        entry.isSymlink = LIBSSH2_SFTP_S_ISLNK(attrs.permissions);
+        if (entry.isSymlink) {
+            // libssh2_sftp_readdir's attributes are always an lstat (never follows links),
+            // so a symlinked directory would otherwise look like a plain file and be
+            // impossible to navigate into - resolve it for real via a dereferencing stat,
+            // rather than guessing the way the FTP side has to (no equivalent API there).
+            QString fullPath = path.endsWith('/') ? path + name : path + '/' + name;
+            QByteArray fullPathUtf8 = fullPath.toUtf8();
+            LIBSSH2_SFTP_ATTRIBUTES resolved;
+            if (libssh2_sftp_stat_ex(m_sftp, fullPathUtf8.constData(), (unsigned int)fullPathUtf8.size(),
+                                      LIBSSH2_SFTP_STAT, &resolved) == 0)
+                entry.isDirectory = LIBSSH2_SFTP_S_ISDIR(resolved.permissions);
+            // else: leaves isDirectory false - the safe default for a dangling symlink
+            // that can't be resolved at all.
+        }
         entry.size = (attrs.flags & LIBSSH2_SFTP_ATTR_SIZE) ? (qint64)attrs.filesize : 0;
         if (attrs.flags & LIBSSH2_SFTP_ATTR_ACMODTIME)
             entry.modified = QDateTime::fromSecsSinceEpoch((qint64)attrs.mtime);
