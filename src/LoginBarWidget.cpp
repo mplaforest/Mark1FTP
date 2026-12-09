@@ -2,8 +2,6 @@
 
 #include <QCheckBox>
 #include <QComboBox>
-#include <QFileDialog>
-#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QIntValidator>
 #include <QLabel>
@@ -29,7 +27,6 @@ LoginBarWidget::LoginBarWidget(QWidget *parent) : QWidget(parent) {
     m_portEdit = new QLineEdit("21", this);
     m_portEdit->setValidator(new QIntValidator(1, 65535, this));
     m_portEdit->setFixedWidth(50);
-    connect(m_portEdit, &QLineEdit::textChanged, this, &LoginBarWidget::onPortChanged);
     row->addWidget(m_portEdit);
 
     row->addWidget(new QLabel("Username:", this));
@@ -37,8 +34,7 @@ LoginBarWidget::LoginBarWidget(QWidget *parent) : QWidget(parent) {
     m_usernameEdit->setFixedWidth(110);
     row->addWidget(m_usernameEdit);
 
-    m_passwordLabel = new QLabel("Password:", this);
-    row->addWidget(m_passwordLabel);
+    row->addWidget(new QLabel("Password:", this));
     m_passwordEdit = new QLineEdit(this);
     m_passwordEdit->setEchoMode(QLineEdit::Password);
     m_passwordEdit->setFixedWidth(110);
@@ -49,26 +45,6 @@ LoginBarWidget::LoginBarWidget(QWidget *parent) : QWidget(parent) {
     m_eyeButton->setFixedWidth(28);
     connect(m_eyeButton, &QPushButton::toggled, this, &LoginBarWidget::onShowPasswordToggled);
     row->addWidget(m_eyeButton);
-
-    // SSH key auth (SFTP only) - "Key..." picks a private key file, the small label shows
-    // its name (or "(password)" when none is set), and the X clears it back to password
-    // auth. Enabled/disabled per the current port (see updateKeyControlsEnabled) rather
-    // than hidden, so the row doesn't reflow every time the user edits the port field.
-    m_keyButton = new QPushButton("Key...", this);
-    m_keyButton->setToolTip("Use an SSH private key instead of a password (SFTP only)");
-    connect(m_keyButton, &QPushButton::clicked, this, &LoginBarWidget::onKeyButtonClicked);
-    row->addWidget(m_keyButton);
-
-    m_keyPathLabel = new QLabel("(password)", this);
-    m_keyPathLabel->setFixedWidth(90);
-    m_keyPathLabel->setStyleSheet("color: gray;");
-    row->addWidget(m_keyPathLabel);
-
-    m_clearKeyButton = new QPushButton(QString::fromUtf8("\xC3\x97"), this); // multiplication sign, "x"
-    m_clearKeyButton->setToolTip("Clear key - use password authentication");
-    m_clearKeyButton->setFixedWidth(24);
-    connect(m_clearKeyButton, &QPushButton::clicked, this, &LoginBarWidget::onClearKeyClicked);
-    row->addWidget(m_clearKeyButton);
 
     m_rememberCheckBox = new QCheckBox("Save", this);
     m_rememberCheckBox->setChecked(true);
@@ -96,7 +72,6 @@ LoginBarWidget::LoginBarWidget(QWidget *parent) : QWidget(parent) {
     outer->addWidget(m_errorLabel);
 
     populateSavedLogins();
-    updateKeyControlsEnabled();
 }
 
 void LoginBarWidget::populateSavedLogins() {
@@ -119,47 +94,14 @@ void LoginBarWidget::onSavedLoginSelected(int index) {
     m_portEdit->setText(QString::number(login.port));
     m_usernameEdit->setText(login.username);
     m_passwordEdit->setText(login.password);
-    setKeyFilePath(login.authMethod == AuthMethod::PublicKey ? login.keyFilePath : QString());
+    // No inline key picker in this bar anymore - key management/assignment will live in
+    // the Configure dialog. A saved login that already uses key auth still carries its
+    // key through to Connect, just not via anything visible here.
+    m_keyFilePath = login.authMethod == AuthMethod::PublicKey ? login.keyFilePath : QString();
 }
 
 void LoginBarWidget::onShowPasswordToggled(bool checked) {
     m_passwordEdit->setEchoMode(checked ? QLineEdit::Normal : QLineEdit::Password);
-}
-
-void LoginBarWidget::onPortChanged(const QString &) {
-    updateKeyControlsEnabled();
-}
-
-void LoginBarWidget::onKeyButtonClicked() {
-    QString path = QFileDialog::getOpenFileName(this, "Select SSH Private Key");
-    if (!path.isEmpty())
-        setKeyFilePath(path);
-}
-
-void LoginBarWidget::onClearKeyClicked() {
-    setKeyFilePath(QString());
-}
-
-void LoginBarWidget::setKeyFilePath(const QString &path) {
-    m_keyFilePath = path;
-    m_keyPathLabel->setText(path.isEmpty() ? "(password)" : QFileInfo(path).fileName());
-    m_keyPathLabel->setToolTip(path);
-    m_clearKeyButton->setEnabled(!path.isEmpty());
-    // Password field doubles as the key's passphrase once a key is selected - relabeled
-    // so that dual purpose isn't confusing (same convention as ConnectParams/SavedLogin).
-    m_passwordLabel->setText(path.isEmpty() ? "Password:" : "Passphrase:");
-}
-
-void LoginBarWidget::updateKeyControlsEnabled() {
-    bool isSftp = m_portEdit->text().toInt() == 22;
-    m_keyButton->setEnabled(isSftp);
-    m_clearKeyButton->setEnabled(isSftp && !m_keyFilePath.isEmpty());
-    if (!isSftp) {
-        // FTP/FTPS has no key auth at all - silently carrying a leftover key selection
-        // from a previous SFTP site into an FTP connect attempt would be a confusing way
-        // to fail, so clear it outright rather than just graying out the controls.
-        setKeyFilePath(QString());
-    }
 }
 
 void LoginBarWidget::onConnectClicked() {

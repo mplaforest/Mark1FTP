@@ -9,6 +9,8 @@
 #include "TransferManager.h"
 
 #include <QHeaderView>
+#include <QMenu>
+#include <QMenuBar>
 #include <QProgressBar>
 #include <QSplitter>
 #include <QStatusBar>
@@ -19,6 +21,17 @@
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     setWindowTitle("Mark 1 FTP v1.0.0");
     resize(1400, 900);
+
+    // Menu bar skeleton only for now - no slots wired up yet, these are placeholders
+    // until Configure/Book Marks/About are actually designed. QMainWindow always renders
+    // its menu bar above the central widget (the login bar lives inside that), so this
+    // satisfies "a menu bar above the connection bar" with no extra layout work needed.
+    QMenu *fileMenu = menuBar()->addMenu("File");
+    fileMenu->addAction("Configure");
+    fileMenu->addAction("Book Marks");
+
+    QMenu *helpMenu = menuBar()->addMenu("Help");
+    helpMenu->addAction("About");
 
     auto *central = new QWidget(this);
     auto *layout = new QVBoxLayout(central);

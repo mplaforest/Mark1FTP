@@ -34,31 +34,25 @@ private slots:
     void onConnectClicked();
     void onShowPasswordToggled(bool checked);
     void onSavedLoginSelected(int index);
-    void onKeyButtonClicked();
-    void onClearKeyClicked();
-    void onPortChanged(const QString &text);
 
 private:
     void populateSavedLogins();
-    void setKeyFilePath(const QString &path);
-    void updateKeyControlsEnabled();
 
     QLabel *m_statusLight;
     QLineEdit *m_hostEdit;
     QLineEdit *m_portEdit;
     QLineEdit *m_usernameEdit;
-    QLabel *m_passwordLabel;
     QLineEdit *m_passwordEdit;
     QPushButton *m_eyeButton;
-    QPushButton *m_keyButton;
-    QLabel *m_keyPathLabel;
-    QPushButton *m_clearKeyButton;
     QCheckBox *m_rememberCheckBox;
     QComboBox *m_savedLoginsCombo;
     QPushButton *m_connectButton;
     QLabel *m_errorLabel;
 
     QVector<SavedLogin> m_savedLogins;
+    // Not exposed as its own control in this bar - set only when a saved login that uses
+    // key auth is picked from the dropdown (see onSavedLoginSelected). Choosing/managing
+    // keys will live in the upcoming Configure dialog, not here.
     QString m_keyFilePath;
     bool m_connected = false;
 };
