@@ -14,8 +14,7 @@ public:
     CurlFtpClient();
     ~CurlFtpClient() override;
 
-    bool connectTo(const QString &host, int port, const QString &username,
-                   const QString &password, QString &error) override;
+    bool connectTo(const ConnectParams &params, QString &error) override;
     void disconnectFrom() override;
 
     bool listDirectory(const QString &path, std::vector<RemoteEntry> &out,
@@ -42,8 +41,5 @@ private:
     bool listWithListCommand(const QString &path, std::vector<RemoteEntry> &out, QString &error);
 
     CURL *m_curl = nullptr;
-    QString m_host;
-    int m_port = 21;
-    QString m_username;
-    QString m_password;
+    ConnectParams m_params;
 };

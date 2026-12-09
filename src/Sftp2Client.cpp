@@ -1,5 +1,6 @@
 #include "Sftp2Client.h"
 
+#include <QFileInfo>
 #include <cstdio>
 
 namespace {
@@ -41,14 +42,11 @@ QString Sftp2Client::lastSftpError() const {
     return QStringLiteral("SFTP error code %1").arg(code);
 }
 
-bool Sftp2Client::connectTo(const QString &host, int port, const QString &username,
-                             const QString &password, QString &error) {
-    m_host = host;
-    m_port = port > 0 ? port : 22;
-    m_username = username;
-    m_password = password;
+bool Sftp2Client::connectTo(const ConnectParams &params, QString &error) {
+    m_params = params;
+    m_params.port = params.port > 0 ? params.port : 22;
 
-    m_socket.connectToHost(host, (quint16)m_port);
+    m_socket.connectToHost(params.host, (quint16)m_params.port);
     if (!m_socket.waitForConnected(15000)) {
         error = "Could not connect: " + m_socket.errorString();
         return false;
@@ -66,11 +64,31 @@ bool Sftp2Client::connectTo(const QString &host, int port, const QString &userna
         return false;
     }
 
-    QByteArray userUtf8 = username.toUtf8();
-    QByteArray passUtf8 = password.toUtf8();
-    if (libssh2_userauth_password(m_session, userUtf8.constData(), passUtf8.constData()) != 0) {
-        error = "Authentication failed: " + lastSessionError();
-        return false;
+    QByteArray userUtf8 = params.username.toUtf8();
+    if (params.privateKeyPath.isEmpty()) {
+        QByteArray passUtf8 = params.password.toUtf8();
+        if (libssh2_userauth_password(m_session, userUtf8.constData(), passUtf8.constData()) != 0) {
+            error = "Authentication failed: " + lastSessionError();
+            return false;
+        }
+    } else {
+        // `password` doubles as the key's passphrase in key-auth mode (empty if the key
+        // isn't encrypted) - see ConnectParams's comment. The public-key half is optional
+        // for libssh2 (passing nullptr lets it derive one from the private key for most
+        // modern formats), but a sibling "<path>.pub" is used when present since some
+        // older key formats/libssh2 builds need it explicitly.
+        QByteArray privKeyUtf8 = params.privateKeyPath.toUtf8();
+        QString pubKeyPath = params.privateKeyPath + ".pub";
+        QByteArray pubKeyUtf8 = pubKeyPath.toUtf8();
+        const char *pubKeyArg = QFileInfo::exists(pubKeyPath) ? pubKeyUtf8.constData() : nullptr;
+        QByteArray passphraseUtf8 = params.password.toUtf8();
+
+        if (libssh2_userauth_publickey_fromfile(m_session, userUtf8.constData(), pubKeyArg,
+                                                 privKeyUtf8.constData(),
+                                                 passphraseUtf8.constData()) != 0) {
+            error = "Key authentication failed: " + lastSessionError();
+            return false;
+        }
     }
 
     m_sftp = libssh2_sftp_init(m_session);
@@ -293,7 +311,7 @@ bool Sftp2Client::createDirectory(const QString &path, QString &error) {
 
 std::unique_ptr<IRemoteClient> Sftp2Client::clone(QString &error) {
     auto other = std::make_unique<Sftp2Client>();
-    if (!other->connectTo(m_host, m_port, m_username, m_password, error))
+    if (!other->connectTo(m_params, error))
         return nullptr;
     return other;
 }

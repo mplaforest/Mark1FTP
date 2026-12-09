@@ -21,6 +21,24 @@ struct RemoteEntry {
 // uploaded/downloaded (0..total size) - used to drive that file's own progress bar.
 using TransferProgressCallback = std::function<void(qint64 transferred, qint64 total)>;
 
+// Everything needed to (re)establish one connection - a plain struct rather than more
+// connectTo() parameters because clone() needs to replay the exact same credentials on a
+// second connection, and because key-based auth needs two extra fields that plain FTP/FTPS
+// never uses at all.
+struct ConnectParams {
+    QString host;
+    int port = 21;
+    QString username;
+
+    // Password auth: just `password`, privateKeyPath left empty.
+    // Key auth (SFTP only): privateKeyPath set; `password` is then reinterpreted as the
+    // key's passphrase (empty if the key isn't encrypted) - FTP/FTPS has no concept of key
+    // auth at all, so CurlFtpClient::connectTo rejects a non-empty privateKeyPath outright
+    // rather than silently ignoring it.
+    QString password;
+    QString privateKeyPath;
+};
+
 // Common interface over FTP/FTPS (CurlFtpClient, via libcurl) and SFTP (Sftp2Client, via
 // libssh2) - mirrors ExifBatchEditor's IRemoteFileClient (C#) so the rest of the app
 // doesn't need to know which protocol it's talking to.
@@ -28,8 +46,7 @@ class IRemoteClient {
 public:
     virtual ~IRemoteClient() = default;
 
-    virtual bool connectTo(const QString &host, int port, const QString &username,
-                            const QString &password, QString &error) = 0;
+    virtual bool connectTo(const ConnectParams &params, QString &error) = 0;
     virtual void disconnectFrom() = 0;
 
     virtual bool listDirectory(const QString &path, std::vector<RemoteEntry> &out,

@@ -131,12 +131,12 @@ QString CurlFtpClient::baseUrl(const QString &path) const {
     QString p = path;
     if (!p.startsWith('/'))
         p = '/' + p;
-    return QStringLiteral("ftp://%1:%2%3").arg(m_host).arg(m_port).arg(QUrl::toPercentEncoding(p, "/"));
+    return QStringLiteral("ftp://%1:%2%3").arg(m_params.host).arg(m_params.port).arg(QUrl::toPercentEncoding(p, "/"));
 }
 
 void CurlFtpClient::applyCommonOptions() {
-    curl_easy_setopt(m_curl, CURLOPT_USERNAME, m_username.toUtf8().constData());
-    curl_easy_setopt(m_curl, CURLOPT_PASSWORD, m_password.toUtf8().constData());
+    curl_easy_setopt(m_curl, CURLOPT_USERNAME, m_params.username.toUtf8().constData());
+    curl_easy_setopt(m_curl, CURLOPT_PASSWORD, m_params.password.toUtf8().constData());
     // Auto-negotiate FTPS: try TLS if the server offers it, continue in plain FTP if not -
     // "smart enough to recognize when FTPS is available" rather than a user-facing toggle.
     curl_easy_setopt(m_curl, CURLOPT_USE_SSL, (long)CURLUSESSL_TRY);
@@ -147,12 +147,18 @@ void CurlFtpClient::applyCommonOptions() {
     curl_easy_setopt(m_curl, CURLOPT_NOSIGNAL, 1L);
 }
 
-bool CurlFtpClient::connectTo(const QString &host, int port, const QString &username,
-                               const QString &password, QString &error) {
-    m_host = host;
-    m_port = port > 0 ? port : 21;
-    m_username = username;
-    m_password = password;
+bool CurlFtpClient::connectTo(const ConnectParams &params, QString &error) {
+    // FTP/FTPS has no concept of key-based auth at all (unlike SFTP) - reject rather than
+    // silently falling back to password auth, so a misconfigured saved site fails loudly
+    // instead of quietly authenticating with whatever happened to be in the password
+    // field.
+    if (!params.privateKeyPath.isEmpty()) {
+        error = "SSH keys are only supported for SFTP connections, not FTP/FTPS.";
+        return false;
+    }
+
+    m_params = params;
+    m_params.port = params.port > 0 ? params.port : 21;
 
     m_curl = curl_easy_init();
     if (!m_curl) {
@@ -387,7 +393,7 @@ bool CurlFtpClient::createDirectory(const QString &path, QString &error) {
 
 std::unique_ptr<IRemoteClient> CurlFtpClient::clone(QString &error) {
     auto other = std::make_unique<CurlFtpClient>();
-    if (!other->connectTo(m_host, m_port, m_username, m_password, error))
+    if (!other->connectTo(m_params, error))
         return nullptr;
     return other;
 }

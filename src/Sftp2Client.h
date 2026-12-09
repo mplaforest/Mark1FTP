@@ -16,8 +16,7 @@ public:
     Sftp2Client();
     ~Sftp2Client() override;
 
-    bool connectTo(const QString &host, int port, const QString &username,
-                   const QString &password, QString &error) override;
+    bool connectTo(const ConnectParams &params, QString &error) override;
     void disconnectFrom() override;
 
     bool listDirectory(const QString &path, std::vector<RemoteEntry> &out,
@@ -43,8 +42,5 @@ private:
     QTcpSocket m_socket;
     LIBSSH2_SESSION *m_session = nullptr;
     LIBSSH2_SFTP *m_sftp = nullptr;
-    QString m_host;
-    int m_port = 22;
-    QString m_username;
-    QString m_password;
+    ConnectParams m_params;
 };

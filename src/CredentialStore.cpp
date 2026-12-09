@@ -33,12 +33,12 @@ QString CredentialStore::credentialsFilePath() {
     return appDataDir() + "/credentials.json";
 }
 
-QString CredentialStore::keyFilePath() {
+QString CredentialStore::encryptionKeyFilePath() {
     return appDataDir() + "/mark1ftp.key";
 }
 
 QByteArray CredentialStore::loadOrCreateKey() {
-    QFile file(keyFilePath());
+    QFile file(encryptionKeyFilePath());
     if (file.open(QIODevice::ReadOnly)) {
         QByteArray key = file.readAll();
         if (key.size() == kKeyBytes)
@@ -48,7 +48,7 @@ QByteArray CredentialStore::loadOrCreateKey() {
     QByteArray key(kKeyBytes, Qt::Uninitialized);
     RAND_bytes(reinterpret_cast<unsigned char *>(key.data()), kKeyBytes);
 
-    QFile out(keyFilePath());
+    QFile out(encryptionKeyFilePath());
     if (out.open(QIODevice::WriteOnly))
         out.write(key);
     return key;
@@ -118,6 +118,9 @@ QVector<SavedLogin> CredentialStore::load() {
         login.port = obj.value("port").toInt();
         login.username = obj.value("username").toString();
         login.password = decryptPassword(obj.value("encryptedPassword").toString(), key);
+        login.authMethod = obj.value("authMethod").toString() == "publickey" ? AuthMethod::PublicKey
+                                                                              : AuthMethod::Password;
+        login.keyFilePath = obj.value("keyFilePath").toString();
         result.push_back(login);
     }
     return result;
@@ -145,6 +148,8 @@ void CredentialStore::saveOrUpdate(const SavedLogin &login) {
         obj["port"] = l.port;
         obj["username"] = l.username;
         obj["encryptedPassword"] = encryptPassword(l.password, key);
+        obj["authMethod"] = l.authMethod == AuthMethod::PublicKey ? "publickey" : "password";
+        obj["keyFilePath"] = l.keyFilePath;
         array.append(obj);
     }
 

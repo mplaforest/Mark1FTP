@@ -45,11 +45,19 @@ DirectoryBrowserWidget::DirectoryBrowserWidget(QChar separator, QWidget *parent)
     m_tableView->horizontalHeader()->setStretchLastSection(true);
     m_tableView->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_tableView->setContextMenuPolicy(Qt::CustomContextMenu);
-    // No grid lines, and a compact row height (measured from the actual font rather than
-    // a guessed pixel constant, so it stays correct across platforms/DPI/font settings).
+    // No row-separator lines - setShowGrid(false) alone isn't enough, the Windows
+    // "vista"/Fluent style still paints a faint native list-row border per item
+    // regardless of that property, so it has to be killed explicitly via style sheet too.
+    // Compact row height is measured from the actual font rather than a guessed pixel
+    // constant, so it stays correct across platforms/DPI/font settings.
     m_tableView->setShowGrid(false);
-    m_tableView->setStyleSheet("QTableView::item { padding: 1px; }");
+    m_tableView->setStyleSheet(
+        "QTableView { gridline-color: transparent; } QTableView::item { padding: 1px; border: none; }");
     m_tableView->verticalHeader()->setDefaultSectionSize(m_tableView->fontMetrics().height() + 4);
+    // Columns are resizable by dragging the header boundary (Interactive is actually
+    // already QHeaderView's default, but set explicitly so this doesn't silently regress
+    // if that default ever changes).
+    m_tableView->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     // Clicking a column header (Name, Size, ...) sorts by it - QSortFilterProxyModel sits
     // between the view and the real EntryModel so the model itself doesn't need its own
     // sort() implementation. Indexes the view hands back are PROXY indexes afterward, so

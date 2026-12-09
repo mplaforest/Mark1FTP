@@ -67,14 +67,22 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 }
 
 void MainWindow::onConnectRequested(const QString &host, int port, const QString &username,
-                                     const QString &password, bool remember) {
+                                     const QString &password, const QString &keyFilePath,
+                                     bool remember) {
     RemoteProtocol protocol = port == 22 ? RemoteProtocol::Sftp : RemoteProtocol::Ftp;
     std::unique_ptr<IRemoteClient> client =
         protocol == RemoteProtocol::Sftp ? std::unique_ptr<IRemoteClient>(new Sftp2Client())
                                           : std::unique_ptr<IRemoteClient>(new CurlFtpClient());
 
+    ConnectParams params;
+    params.host = host;
+    params.port = port;
+    params.username = username;
+    params.password = password; // passphrase, when keyFilePath is set - see ConnectParams
+    params.privateKeyPath = keyFilePath;
+
     QString error;
-    if (!client->connectTo(host, port, username, password, error)) {
+    if (!client->connectTo(params, error)) {
         QString hint;
         if (error.contains("time", Qt::CaseInsensitive))
             hint = QString(" This often means %1 isn't actually what this host/port combination "
@@ -98,6 +106,8 @@ void MainWindow::onConnectRequested(const QString &host, int port, const QString
         login.port = port;
         login.username = username;
         login.password = password;
+        login.authMethod = keyFilePath.isEmpty() ? AuthMethod::Password : AuthMethod::PublicKey;
+        login.keyFilePath = keyFilePath;
         CredentialStore::saveOrUpdate(login);
     }
 }
