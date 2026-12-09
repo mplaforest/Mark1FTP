@@ -167,6 +167,35 @@ void CredentialStore::saveOrUpdate(const SavedLogin &login) {
     writeAll(logins);
 }
 
+namespace {
+bool sameIdentity(const SavedLogin &l, RemoteProtocol protocol, const QString &host, int port,
+                   const QString &username) {
+    return l.protocol == protocol && l.host == host && l.port == port && l.username == username;
+}
+} // namespace
+
+bool CredentialStore::findMatching(RemoteProtocol protocol, const QString &host, int port,
+                                    const QString &username, SavedLogin &out) {
+    for (const SavedLogin &l : load()) {
+        if (sameIdentity(l, protocol, host, port, username)) {
+            out = l;
+            return true;
+        }
+    }
+    return false;
+}
+
+void CredentialStore::remove(RemoteProtocol protocol, const QString &host, int port,
+                              const QString &username) {
+    QVector<SavedLogin> logins = load();
+    logins.erase(std::remove_if(logins.begin(), logins.end(),
+                                 [&](const SavedLogin &l) {
+                                     return sameIdentity(l, protocol, host, port, username);
+                                 }),
+                 logins.end());
+    writeAll(logins);
+}
+
 void CredentialStore::updateAlias(RemoteProtocol protocol, const QString &host, int port,
                                    const QString &username, const QString &alias) {
     QVector<SavedLogin> logins = load();

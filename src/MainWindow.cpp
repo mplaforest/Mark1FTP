@@ -93,8 +93,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 }
 
 void MainWindow::onConnectRequested(const QString &host, int port, const QString &username,
-                                     const QString &password, const QString &keyFilePath,
-                                     bool remember) {
+                                     const QString &password, const QString &keyFilePath) {
     RemoteProtocol protocol = port == 22 ? RemoteProtocol::Sftp : RemoteProtocol::Ftp;
     std::unique_ptr<IRemoteClient> client =
         protocol == RemoteProtocol::Sftp ? std::unique_ptr<IRemoteClient>(new Sftp2Client())
@@ -136,16 +135,29 @@ void MainWindow::onConnectRequested(const QString &host, int port, const QString
     m_loginBar->setSecure(m_client->isSecure());
     statusBar()->showMessage("Connected to " + host + ".", 5000);
 
-    if (remember) {
+    // Every successful connection is auto-saved as a Book Mark if it's new - no more
+    // "Save" checkbox. An already-saved site that connected with exactly the same
+    // credentials is left untouched entirely (no re-encryption churn, no reordering in
+    // the Quick Connect dropdown); one that connected with something different (e.g. a
+    // changed password) is updated in place, preserving whatever alias it already had.
+    SavedLogin existing;
+    bool alreadySaved = CredentialStore::findMatching(protocol, host, port, username, existing);
+    AuthMethod authMethod = keyFilePath.isEmpty() ? AuthMethod::Password : AuthMethod::PublicKey;
+    bool identical = alreadySaved && existing.password == password &&
+                      existing.authMethod == authMethod && existing.keyFilePath == keyFilePath;
+
+    if (!identical) {
         SavedLogin login;
         login.protocol = protocol;
         login.host = host;
         login.port = port;
         login.username = username;
         login.password = password;
-        login.authMethod = keyFilePath.isEmpty() ? AuthMethod::Password : AuthMethod::PublicKey;
+        login.authMethod = authMethod;
         login.keyFilePath = keyFilePath;
+        login.alias = alreadySaved ? existing.alias : QString();
         CredentialStore::saveOrUpdate(login);
+        m_loginBar->populateSavedLogins();
     }
 }
 

@@ -1,6 +1,5 @@
 #include "LoginBarWidget.h"
 
-#include <QCheckBox>
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QIntValidator>
@@ -50,10 +49,6 @@ LoginBarWidget::LoginBarWidget(QWidget *parent) : QWidget(parent) {
     m_eyeButton->setFixedWidth(28);
     connect(m_eyeButton, &QPushButton::toggled, this, &LoginBarWidget::onShowPasswordToggled);
     row->addWidget(m_eyeButton);
-
-    m_rememberCheckBox = new QCheckBox("Save", this);
-    m_rememberCheckBox->setChecked(true);
-    row->addWidget(m_rememberCheckBox);
 
     m_savedLoginsCombo = new QComboBox(this);
     m_savedLoginsCombo->setToolTip("Quick Connect - servers you've successfully connected to before");
@@ -123,7 +118,7 @@ void LoginBarWidget::onConnectClicked() {
         return;
     }
     emit connectRequested(host, port, m_usernameEdit->text().trimmed(), m_passwordEdit->text(),
-                           m_keyFilePath, m_rememberCheckBox->isChecked());
+                           m_keyFilePath);
 }
 
 void LoginBarWidget::setConnected(bool connected) {

@@ -4,7 +4,6 @@
 
 #include <QWidget>
 
-class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -32,9 +31,11 @@ public slots:
 
 signals:
     // password is reinterpreted as the key's passphrase when keyFilePath is non-empty -
-    // same dual-purpose convention as ConnectParams/SavedLogin.
+    // same dual-purpose convention as ConnectParams/SavedLogin. Every connection is now
+    // auto-saved as a Book Mark if it's new (no more "Save" checkbox - MainWindow decides
+    // this by checking CredentialStore itself, not anything this bar tracks).
     void connectRequested(const QString &host, int port, const QString &username,
-                           const QString &password, const QString &keyFilePath, bool remember);
+                           const QString &password, const QString &keyFilePath);
     void disconnectRequested();
 
 private slots:
@@ -50,7 +51,6 @@ private:
     QLineEdit *m_usernameEdit;
     QLineEdit *m_passwordEdit;
     QPushButton *m_eyeButton;
-    QCheckBox *m_rememberCheckBox;
     QComboBox *m_savedLoginsCombo;
     QPushButton *m_connectButton;
     QLabel *m_errorLabel;

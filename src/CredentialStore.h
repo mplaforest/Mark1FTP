@@ -47,6 +47,13 @@ public:
     // just because the user renamed something in the list.
     static void updateAlias(RemoteProtocol protocol, const QString &host, int port,
                              const QString &username, const QString &alias);
+    // Finds the saved entry for this (protocol, host, port, username) identity, if any -
+    // used on connect to decide whether this is a brand-new site (auto-save) or an
+    // already-saved one (compare field-for-field before deciding whether to re-save at
+    // all, and to preserve its existing alias if an update is needed).
+    static bool findMatching(RemoteProtocol protocol, const QString &host, int port,
+                              const QString &username, SavedLogin &out);
+    static void remove(RemoteProtocol protocol, const QString &host, int port, const QString &username);
 
 private:
     static void writeAll(const QVector<SavedLogin> &logins);

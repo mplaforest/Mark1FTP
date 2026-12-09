@@ -25,7 +25,7 @@ public:
 
 private slots:
     void onConnectRequested(const QString &host, int port, const QString &username,
-                             const QString &password, const QString &keyFilePath, bool remember);
+                             const QString &password, const QString &keyFilePath);
     void onDisconnectRequested();
     void onUploadRequested(const QStringList &localPaths, const QString &remoteDir);
     void onDownloadRequested(const QString &remotePath, const QString &fileName);
