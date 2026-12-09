@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 
+#include "BookMarksDialog.h"
 #include "CertificateTrustDialog.h"
 #include "ConfigureDialog.h"
 #include "CredentialStore.h"
@@ -26,16 +27,21 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
     // QMainWindow always renders its menu bar above the central widget (the login bar
     // lives inside that), so this satisfies "a menu bar above the connection bar" with no
-    // extra layout work needed. Book Marks/About are still just placeholders - only
-    // Configure is wired up so far.
+    // extra layout work needed. Settings/About are still just placeholders.
     QMenu *fileMenu = menuBar()->addMenu("File");
-    QAction *configureAction = fileMenu->addAction("Configure");
-    connect(configureAction, &QAction::triggered, this, [this]() {
+    QAction *serversAction = fileMenu->addAction("Servers");
+    connect(serversAction, &QAction::triggered, this, [this]() {
         ConfigureDialog dialog(this);
         if (dialog.exec() == QDialog::Accepted)
             m_loginBar->populateSavedLogins();
     });
-    fileMenu->addAction("Book Marks");
+    QAction *bookMarksAction = fileMenu->addAction("Book Marks");
+    connect(bookMarksAction, &QAction::triggered, this, [this]() {
+        BookMarksDialog dialog(this);
+        if (dialog.exec() == QDialog::Accepted)
+            m_loginBar->populateSavedLogins();
+    });
+    fileMenu->addAction("Settings");
 
     QMenu *helpMenu = menuBar()->addMenu("Help");
     helpMenu->addAction("About");

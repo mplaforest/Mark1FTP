@@ -13,9 +13,13 @@
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 
-QString SavedLogin::label() const {
+QString SavedLogin::fullIdentifier() const {
     QString proto = protocol == RemoteProtocol::Sftp ? "SFTP" : "FTP";
     return QString("[%1] %2@%3").arg(proto, username, host);
+}
+
+QString SavedLogin::label() const {
+    return alias.isEmpty() ? fullIdentifier() : alias;
 }
 
 namespace {
@@ -121,9 +125,31 @@ QVector<SavedLogin> CredentialStore::load() {
         login.authMethod = obj.value("authMethod").toString() == "publickey" ? AuthMethod::PublicKey
                                                                               : AuthMethod::Password;
         login.keyFilePath = obj.value("keyFilePath").toString();
+        login.alias = obj.value("alias").toString();
         result.push_back(login);
     }
     return result;
+}
+
+void CredentialStore::writeAll(const QVector<SavedLogin> &logins) {
+    QByteArray key = loadOrCreateKey();
+    QJsonArray array;
+    for (const SavedLogin &l : logins) {
+        QJsonObject obj;
+        obj["protocol"] = l.protocol == RemoteProtocol::Sftp ? "sftp" : "ftp";
+        obj["host"] = l.host;
+        obj["port"] = l.port;
+        obj["username"] = l.username;
+        obj["encryptedPassword"] = encryptPassword(l.password, key);
+        obj["authMethod"] = l.authMethod == AuthMethod::PublicKey ? "publickey" : "password";
+        obj["keyFilePath"] = l.keyFilePath;
+        obj["alias"] = l.alias;
+        array.append(obj);
+    }
+
+    QFile file(credentialsFilePath());
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        file.write(QJsonDocument(array).toJson());
 }
 
 void CredentialStore::saveOrUpdate(const SavedLogin &login) {
@@ -138,22 +164,17 @@ void CredentialStore::saveOrUpdate(const SavedLogin &login) {
                                  }),
                  logins.end());
     logins.prepend(login);
+    writeAll(logins);
+}
 
-    QByteArray key = loadOrCreateKey();
-    QJsonArray array;
-    for (const SavedLogin &l : logins) {
-        QJsonObject obj;
-        obj["protocol"] = l.protocol == RemoteProtocol::Sftp ? "sftp" : "ftp";
-        obj["host"] = l.host;
-        obj["port"] = l.port;
-        obj["username"] = l.username;
-        obj["encryptedPassword"] = encryptPassword(l.password, key);
-        obj["authMethod"] = l.authMethod == AuthMethod::PublicKey ? "publickey" : "password";
-        obj["keyFilePath"] = l.keyFilePath;
-        array.append(obj);
+void CredentialStore::updateAlias(RemoteProtocol protocol, const QString &host, int port,
+                                   const QString &username, const QString &alias) {
+    QVector<SavedLogin> logins = load();
+    for (SavedLogin &l : logins) {
+        if (l.protocol == protocol && l.host == host && l.port == port && l.username == username) {
+            l.alias = alias;
+            break;
+        }
     }
-
-    QFile file(credentialsFilePath());
-    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        file.write(QJsonDocument(array).toJson());
+    writeAll(logins);
 }

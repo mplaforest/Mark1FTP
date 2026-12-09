@@ -19,7 +19,17 @@ struct SavedLogin {
     AuthMethod authMethod = AuthMethod::Password;
     QString keyFilePath; // not sensitive - a filesystem path, stored plaintext
 
+    // User-assigned via the Book Marks dialog - not sensitive, not required. Empty unless
+    // the user has actually given this connection a name.
+    QString alias;
+
+    // What the Quick Connect dropdown shows - the alias if one has been assigned,
+    // otherwise the same "[FTP] user@host" form as always.
     QString label() const;
+    // Always the literal "[FTP] user@host[:port]" form regardless of any assigned alias -
+    // what Book Marks shows next to the alias field being edited, so the user can always
+    // see which real connection they're naming.
+    QString fullIdentifier() const;
 };
 
 // Cross-platform equivalent of ExifBatchEditor's RemoteCredentialStore. DPAPI (Windows-
@@ -32,8 +42,14 @@ class CredentialStore {
 public:
     static QVector<SavedLogin> load();
     static void saveOrUpdate(const SavedLogin &login);
+    // Updates just one entry's alias in place, without the most-recent-first reordering
+    // saveOrUpdate does - Book Marks shouldn't shuffle the Quick Connect dropdown's order
+    // just because the user renamed something in the list.
+    static void updateAlias(RemoteProtocol protocol, const QString &host, int port,
+                             const QString &username, const QString &alias);
 
 private:
+    static void writeAll(const QVector<SavedLogin> &logins);
     static QString credentialsFilePath();
     // The AES key's own file (distinct from SavedLogin::keyFilePath, which is an SSH
     // private key path - unfortunate name proximity, different things).

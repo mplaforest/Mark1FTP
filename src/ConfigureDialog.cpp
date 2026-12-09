@@ -48,7 +48,7 @@ QString writePastedKeyToFile(const QString &host, const QString &username, const
 } // namespace
 
 ConfigureDialog::ConfigureDialog(QWidget *parent) : QDialog(parent) {
-    setWindowTitle("Configure");
+    setWindowTitle("Servers");
     setMinimumWidth(420);
 
     auto *layout = new QVBoxLayout(this);
