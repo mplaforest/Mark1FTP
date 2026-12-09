@@ -124,8 +124,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     m_transferTable->horizontalHeader()->setStretchLastSection(true);
     m_transferTable->verticalHeader()->setVisible(false);
     m_transferTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    // Same grid-removal fix as the browser panes (see DirectoryBrowserWidget) - plain
+    // setShowGrid(false) alone doesn't suppress the native per-item border Windows styles
+    // still paint. Header is untouched - only QTableWidget/::item are targeted.
+    m_transferTable->setShowGrid(false);
+    m_transferTable->setStyleSheet(
+        "QTableWidget { gridline-color: transparent; } QTableWidget::item { padding: 1px; border: none; }");
+    m_transferTable->verticalHeader()->setDefaultSectionSize(m_transferTable->fontMetrics().height() + 6);
     mainSplitter->addWidget(m_transferTable);
-    mainSplitter->setSizes({700, 200});
+    mainSplitter->setSizes({780, 120});
 
     layout->addWidget(mainSplitter);
     setCentralWidget(central);

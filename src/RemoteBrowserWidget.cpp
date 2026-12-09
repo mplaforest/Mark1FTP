@@ -1,7 +1,9 @@
 #include "RemoteBrowserWidget.h"
 
 #include <QFileInfo>
+#include <QItemSelectionModel>
 #include <QMenu>
+#include <QTableView>
 
 RemoteBrowserWidget::RemoteBrowserWidget(QWidget *parent) : DirectoryBrowserWidget('/', parent) {
     m_model = new RemoteEntryModel(this);
@@ -66,6 +68,9 @@ void RemoteBrowserWidget::populateExtraContextMenuActions(QMenu &menu, const QMo
         return;
     QString name = model()->nameAt(index.row());
     QAction *downloadAction = menu.addAction("Download...");
+    // Downloading is still single-file only - disabled rather than silently downloading
+    // just the row that happened to be right-clicked, same reasoning as Rename above.
+    downloadAction->setEnabled(tableView()->selectionModel()->selectedRows().size() <= 1);
     connect(downloadAction, &QAction::triggered, this,
             [this, name]() { emit downloadRequested(combinePath(currentPath(), name), name); });
 }

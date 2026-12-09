@@ -12,6 +12,7 @@
 #include <QMimeData>
 #include <QPushButton>
 #include <QSortFilterProxyModel>
+#include <QStringList>
 #include <QTableView>
 #include <QVBoxLayout>
 
@@ -181,8 +182,14 @@ void DirectoryBrowserWidget::onContextMenuRequested(const QPoint &pos) {
         return;
 
     QModelIndex proxyIndex = m_tableView->indexAt(pos);
-    if (proxyIndex.isValid())
+    // Right-clicking a row that's already part of an existing multi-selection must not
+    // collapse that selection down to just the clicked row - only select it alone when it
+    // wasn't already selected (e.g. right-clicking empty space, or a row outside the
+    // current selection).
+    if (proxyIndex.isValid() && !m_tableView->selectionModel()->isSelected(proxyIndex))
         m_tableView->selectRow(proxyIndex.row());
+
+    QModelIndexList selectedProxyRows = m_tableView->selectionModel()->selectedRows();
     QModelIndex index = m_proxyModel->mapToSource(proxyIndex);
 
     bool hasSelection = index.isValid() && !m_model->isParentEntryAt(index.row());
@@ -191,8 +198,11 @@ void DirectoryBrowserWidget::onContextMenuRequested(const QPoint &pos) {
     QAction *newFolderAction = menu.addAction("New Folder...");
     menu.addSeparator();
     QAction *renameAction = menu.addAction("Rename...");
-    QAction *deleteAction = menu.addAction("Delete");
-    renameAction->setEnabled(hasSelection);
+    QAction *deleteAction = menu.addAction(
+        selectedProxyRows.size() > 1 ? QString("Delete (%1)").arg(selectedProxyRows.size()) : "Delete");
+    // Renaming only makes sense for exactly one target - multi-select still deletes fine,
+    // it just doesn't offer a (meaningless) bulk rename.
+    renameAction->setEnabled(hasSelection && selectedProxyRows.size() <= 1);
     deleteAction->setEnabled(hasSelection);
     populateExtraContextMenuActions(menu, index, hasSelection);
 
@@ -220,12 +230,27 @@ void DirectoryBrowserWidget::onContextMenuRequested(const QPoint &pos) {
         else
             refresh();
     } else if (chosen == deleteAction && hasSelection) {
-        QString name = m_model->nameAt(index.row());
-        bool isDir = m_model->isDirectoryAt(index.row());
-        QString error;
-        if (!doDelete(combinePath(m_currentPath, name), isDir, error))
-            emit statusMessage("Could not delete: " + error, true);
-        else
+        // selectedProxyRows was captured before any deletion happens, and doDelete() only
+        // touches the real filesystem/remote side (not m_model) - so every row's mapped
+        // source index stays valid for the whole loop, the same way the single-item case
+        // always worked.
+        QStringList errors;
+        int deletedCount = 0;
+        for (const QModelIndex &proxyRow : selectedProxyRows) {
+            QModelIndex srcIndex = m_proxyModel->mapToSource(proxyRow);
+            if (!srcIndex.isValid() || m_model->isParentEntryAt(srcIndex.row()))
+                continue;
+            QString name = m_model->nameAt(srcIndex.row());
+            bool isDir = m_model->isDirectoryAt(srcIndex.row());
+            QString error;
+            if (doDelete(combinePath(m_currentPath, name), isDir, error))
+                ++deletedCount;
+            else
+                errors << (name + ": " + error);
+        }
+        if (!errors.isEmpty())
+            emit statusMessage("Could not delete: " + errors.join("; "), true);
+        if (deletedCount > 0)
             refresh();
     }
 }
