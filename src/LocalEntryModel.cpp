@@ -26,6 +26,14 @@ QString typeFromName(const QString &name) {
         return "File";
     return name.mid(dot + 1).toUpper();
 }
+
+// QFileInfo::fileName() is empty for a drive root ("C:/" has no "name" component of its
+// own) - fall back to the full path so "This PC"'s drive rows show something rather than
+// a blank Name cell.
+QString displayName(const QFileInfo &info) {
+    QString name = info.fileName();
+    return name.isEmpty() ? info.absoluteFilePath() : name;
+}
 } // namespace
 
 LocalEntryModel::LocalEntryModel(QObject *parent) : EntryModel(parent) {}
@@ -62,7 +70,7 @@ QString LocalEntryModel::nameAt(int row) const {
     if (isParentEntryAt(row))
         return "..";
     int i = row - (m_hasParent ? 1 : 0);
-    return (i >= 0 && i < m_entries.size()) ? m_entries[i].fileName() : QString();
+    return (i >= 0 && i < m_entries.size()) ? displayName(m_entries[i]) : QString();
 }
 
 QString LocalEntryModel::absolutePathAt(int row) const {
@@ -86,11 +94,11 @@ QVariant LocalEntryModel::data(const QModelIndex &index, int role) const {
 
     switch (index.column()) {
     case ColName:
-        return isParent ? QString("..") : (entry ? entry->fileName() : QString());
+        return isParent ? QString("..") : (entry ? displayName(*entry) : QString());
     case ColSize:
         return (entry && !entry->isDir()) ? formatSize(entry->size()) : QString();
     case ColType:
-        return isParent ? QString() : (isDirectoryAt(row) ? QString("Folder") : typeFromName(entry ? entry->fileName() : QString()));
+        return isParent ? QString() : (isDirectoryAt(row) ? QString("Folder") : typeFromName(entry ? displayName(*entry) : QString()));
     case ColModified:
         return entry ? entry->lastModified().toString("yyyy-MM-dd HH:mm") : QString();
     default:

@@ -4,10 +4,12 @@
 #include "BookMarksDialog.h"
 #include "CertificateTrustDialog.h"
 #include "ConfigureDialog.h"
+#include "ConnectionLogStore.h"
 #include "CredentialStore.h"
 #include "CurlFtpClient.h"
 #include "LocalBrowserWidget.h"
 #include "LoginBarWidget.h"
+#include "LogsDialog.h"
 #include "RemoteBrowserWidget.h"
 #include "SettingsDialog.h"
 #include "Sftp2Client.h"
@@ -15,6 +17,7 @@
 #include "TransferManager.h"
 
 #include <QActionGroup>
+#include <QDateTime>
 #include <QHeaderView>
 #include <QMenu>
 #include <QMenuBar>
@@ -82,6 +85,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
     QAction *speedAction = transferMenu->addAction("Speed...");
     connect(speedAction, &QAction::triggered, this, [this]() { SpeedLimitDialog(this).exec(); });
+
+    transferMenu->addSeparator();
+    QAction *logsAction = transferMenu->addAction("Logs");
+    connect(logsAction, &QAction::triggered, this, [this]() { LogsDialog(this).exec(); });
 
     QMenu *helpMenu = menuBar()->addMenu("Help");
     helpMenu->addAction("About");
@@ -165,8 +172,14 @@ void MainWindow::onConnectRequested(const QString &host, int port, const QString
                        .arg(protocol == RemoteProtocol::Sftp ? "SFTP" : "FTP",
                             protocol == RemoteProtocol::Sftp ? "FTP" : "SFTP");
         m_loginBar->showError(error + hint);
+
+        ConnectionLogStore::append({QDateTime::currentDateTime(), protocol, host, port, username,
+                                     false, error});
         return;
     }
+
+    ConnectionLogStore::append(
+        {QDateTime::currentDateTime(), protocol, host, port, username, true, "Connected."});
 
     m_client = std::move(client);
     m_remoteBrowser->setClient(m_client.get());

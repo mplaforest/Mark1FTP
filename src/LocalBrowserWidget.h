@@ -7,6 +7,14 @@
 // throughout (Qt's QDir/QFileInfo accept '/' on Windows too), so path-math inherited from
 // DirectoryBrowserWidget works, but root detection and actual rename/move/delete go
 // through QDir/QFile/QFileInfo for correctness on all three OSes.
+//
+// A virtual "This PC" pseudo-directory sits above every real drive root (kThisPc, a
+// sentinel path string that never corresponds to a real filesystem location) - it is
+// what doListEntries lists via QDir::drives() when navigated to, and what parentPath()
+// returns when already at a drive root (e.g. "C:/"), giving Windows users a way back to
+// see every drive, not just the one their home folder happens to live on. On single-root
+// OSes (Mac/Linux) QDir::drives() just returns "/", so This PC still works there, just
+// with one entry instead of several.
 class LocalBrowserWidget : public DirectoryBrowserWidget {
     Q_OBJECT
 public:
@@ -21,6 +29,7 @@ protected:
     QString parentPath(const QString &path) const override;
     bool isAtRoot(const QString &path) const override;
     QString initialPath() const override;
+    void buildBreadcrumb(const QString &path) override;
 
 private:
     LocalEntryModel *m_model;

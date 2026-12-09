@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QFileInfo>
+#include <QMenuBar>
 #include <QSet>
 #include <QSettings>
 #include <QStyle>
@@ -65,8 +66,16 @@ void setFont(const QFont &f) {
 
 void applyToApplication() {
     qApp->setStyle(QStyleFactory::create("Fusion"));
-    qApp->setPalette(theme() == Theme::Dark ? darkPalette() : qApp->style()->standardPalette());
+    QPalette activePalette = theme() == Theme::Dark ? darkPalette() : qApp->style()->standardPalette();
+    qApp->setPalette(activePalette);
     qApp->setFont(font());
+
+    // Menu bar reads as its own distinct strip of chrome rather than blending into the
+    // rest of the window - darker than the current theme's own Window color specifically
+    // (not a fixed hardcoded color), so this stays correct in both Light and Dark rather
+    // than looking right in only one of them.
+    QColor menuBarColor = activePalette.color(QPalette::Window).darker(115);
+    QString menuBarStyle = QString("QMenuBar { background-color: %1; }").arg(menuBarColor.name());
 
     // Any widget with its OWN style sheet set (the file/remote browser panels' QTableViews
     // set one to kill grid lines/padding - see DirectoryBrowserWidget) caches the palette
@@ -81,6 +90,8 @@ void applyToApplication() {
         widget->style()->unpolish(widget);
         widget->style()->polish(widget);
         widget->update();
+        if (auto *menuBar = qobject_cast<QMenuBar *>(widget))
+            menuBar->setStyleSheet(menuBarStyle);
     }
 }
 

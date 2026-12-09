@@ -60,6 +60,10 @@ add_executable(Mark1Ftp
     src/SpeedLimiter.cpp
     src/SpeedLimitDialog.h
     src/SpeedLimitDialog.cpp
+    src/ConnectionLogStore.h
+    src/ConnectionLogStore.cpp
+    src/LogsDialog.h
+    src/LogsDialog.cpp
 )
 
 target_link_libraries(Mark1Ftp PRIVATE

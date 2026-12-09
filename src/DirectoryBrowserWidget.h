@@ -72,6 +72,13 @@ protected:
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
 
+    // Default builds a plain Unix-style "/ seg1 / seg2" breadcrumb (what the remote pane
+    // wants). The local pane overrides this entirely - Windows paths have a drive letter
+    // as their first segment (no leading separator) and a "This PC" pseudo-root above
+    // that, neither of which fits this default's assumptions.
+    virtual void buildBreadcrumb(const QString &path);
+    void setBreadcrumbHtml(const QString &html);
+
 private slots:
     void onDoubleClicked(const QModelIndex &index);
     void onContextMenuRequested(const QPoint &pos);
@@ -79,8 +86,6 @@ private slots:
     void onBreadcrumbLinkActivated(const QString &link);
 
 private:
-    void buildBreadcrumb(const QString &path);
-
     QChar m_separator;
     QString m_currentPath;
     EntryModel *m_model = nullptr;

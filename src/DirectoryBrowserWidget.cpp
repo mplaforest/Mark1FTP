@@ -159,6 +159,10 @@ void DirectoryBrowserWidget::buildBreadcrumb(const QString &path) {
     m_breadcrumb->setText(html);
 }
 
+void DirectoryBrowserWidget::setBreadcrumbHtml(const QString &html) {
+    m_breadcrumb->setText(html);
+}
+
 void DirectoryBrowserWidget::onDoubleClicked(const QModelIndex &proxyIndex) {
     if (!m_model)
         return;
