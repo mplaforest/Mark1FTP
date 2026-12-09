@@ -83,3 +83,15 @@ endif()
 set_target_properties(Mark1Ftp PROPERTIES
     WIN32_EXECUTABLE ON
 )
+
+if(APPLE)
+    # MACOSX_BUNDLE makes this a real .app bundle instead of a bare Unix executable -
+    # needed for a double-clickable Mac app and for macdeployqt (see
+    # packaging/macos/build-dmg.sh) to have somewhere to embed Qt's frameworks/plugins.
+    set_target_properties(Mark1Ftp PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_GUI_IDENTIFIER com.marklaforest.mark1ftp
+        MACOSX_BUNDLE_BUNDLE_VERSION "1.0.0"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0.0"
+    )
+endif()

@@ -1,5 +1,10 @@
 build/
+build-macos/
 *.obj
 *.exe
 *.dll
 *.pdb
+
+# The compiled Windows installer IS meant to be committed/distributed, unlike every other
+# *.exe in this repo (which is always just a local dev build artifact).
+!installer/output/*.exe
