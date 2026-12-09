@@ -23,6 +23,10 @@ private:
     // Attaches a newly created session's signals (status/label) to this window and the
     // tab bar - shared by both the startup tab and every "+" click.
     void wireUpSession(SessionWidget *session);
+    // A lone tab's close button is pointless (there's nothing to fall back to - closing
+    // it just reopens a blank one) and reads as broken, so it's hidden whenever only one
+    // tab is open and shown again as soon as a second one exists.
+    void updateTabCloseButtonVisibility();
 
     QTabWidget *m_tabs;
 };

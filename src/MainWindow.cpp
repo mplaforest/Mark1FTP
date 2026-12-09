@@ -12,6 +12,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QToolButton>
 
@@ -119,6 +120,7 @@ void MainWindow::addSessionTab() {
     wireUpSession(session);
     int index = m_tabs->addTab(session, QString("Session %1").arg(m_tabs->count() + 1));
     m_tabs->setCurrentIndex(index);
+    updateTabCloseButtonVisibility();
 }
 
 void MainWindow::onTabCloseRequested(int index) {
@@ -138,6 +140,16 @@ void MainWindow::onTabCloseRequested(int index) {
 
     if (m_tabs->count() == 0)
         addSessionTab(); // always keep at least one session open
+    else
+        updateTabCloseButtonVisibility();
+}
+
+void MainWindow::updateTabCloseButtonVisibility() {
+    bool multiple = m_tabs->count() > 1;
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (QWidget *button = m_tabs->tabBar()->tabButton(i, QTabBar::RightSide))
+            button->setVisible(multiple);
+    }
 }
 
 void MainWindow::onStatusMessage(const QString &text, bool isError) {
