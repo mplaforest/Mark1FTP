@@ -66,7 +66,15 @@ add_executable(Mark1Ftp
     src/LogsDialog.cpp
     src/SessionWidget.h
     src/SessionWidget.cpp
+    assets/resources.qrc
 )
+
+if(WIN32)
+    # Embeds assets/icon.ico as the exe's own icon (Explorer, taskbar, Alt-Tab) - separate
+    # from the in-app QIcon set on the window below, which covers the title bar/taskbar
+    # preview Qt draws itself.
+    target_sources(Mark1Ftp PRIVATE packaging/windows/app.rc)
+endif()
 
 target_link_libraries(Mark1Ftp PRIVATE
     Qt6::Widgets
@@ -94,4 +102,15 @@ if(APPLE)
         MACOSX_BUNDLE_BUNDLE_VERSION "1.0.0"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0.0"
     )
+
+    # build-dmg.sh runs iconutil to turn packaging/macos/AppIcon.iconset (committed, built
+    # from assets/icon.svg) into this .icns before configuring - guarded with EXISTS since
+    # that's a Mac-only step this CMakeLists can't run itself, so a plain Windows configure
+    # just skips bundle-icon wiring entirely rather than failing.
+    set(MARK1FTP_ICNS "${CMAKE_SOURCE_DIR}/packaging/macos/AppIcon.icns")
+    if(EXISTS "${MARK1FTP_ICNS}")
+        target_sources(Mark1Ftp PRIVATE "${MARK1FTP_ICNS}")
+        set_source_files_properties("${MARK1FTP_ICNS}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+        set_target_properties(Mark1Ftp PROPERTIES MACOSX_BUNDLE_ICON_FILE AppIcon.icns)
+    endif()
 endif()

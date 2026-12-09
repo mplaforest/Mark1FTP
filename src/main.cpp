@@ -2,11 +2,17 @@
 #include "MainWindow.h"
 
 #include <QApplication>
+#include <QIcon>
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("Mark 1 FTP");
     app.setOrganizationName("Mark LaForest");
+    // Covers the title bar/taskbar preview Qt draws itself, on every platform - separate
+    // from the exe's own embedded icon (packaging/windows/app.rc) and the macOS bundle
+    // icon (CMakeLists.txt's MACOSX_BUNDLE_ICON_FILE), neither of which Qt reaches into on
+    // its own.
+    app.setWindowIcon(QIcon(":/icons/icon.png"));
 
     AppSettings::applyToApplication();
 

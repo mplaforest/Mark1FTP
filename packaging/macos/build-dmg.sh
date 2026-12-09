@@ -18,6 +18,11 @@ VERSION="1.0.0"
 
 PREFIX_PATH="$(brew --prefix qt@6);$(brew --prefix curl);$(brew --prefix libssh2);$(brew --prefix openssl@3)"
 
+# Built from the checked-in AppIcon.iconset (itself generated from assets/icon.svg) -
+# CMakeLists.txt only wires MACOSX_BUNDLE_ICON_FILE in if this .icns already exists, so it
+# has to be produced before configuring, not after.
+iconutil -c icns "$(dirname "$0")/AppIcon.iconset" -o "$(dirname "$0")/AppIcon.icns"
+
 cmake -S . -B "$BUILD_DIR" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$PREFIX_PATH"
