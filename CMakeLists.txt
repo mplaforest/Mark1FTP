@@ -64,6 +64,8 @@ add_executable(Mark1Ftp
     src/ConnectionLogStore.cpp
     src/LogsDialog.h
     src/LogsDialog.cpp
+    src/SessionWidget.h
+    src/SessionWidget.cpp
 )
 
 target_link_libraries(Mark1Ftp PRIVATE
