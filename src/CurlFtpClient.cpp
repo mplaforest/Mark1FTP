@@ -1,9 +1,13 @@
 #include "CurlFtpClient.h"
+#include "CertificateTrustStore.h"
 
 #include <QDate>
+#include <QMap>
 #include <QRegularExpression>
 #include <QUrl>
 #include <cstdio>
+
+#include <openssl/evp.h>
 
 namespace {
 
@@ -140,14 +144,20 @@ void CurlFtpClient::applyCommonOptions() {
     // Auto-negotiate FTPS: try TLS if the server offers it, continue in plain FTP if not -
     // "smart enough to recognize when FTPS is available" rather than a user-facing toggle.
     curl_easy_setopt(m_curl, CURLOPT_USE_SSL, (long)CURLUSESSL_TRY);
+    // Verification is handled by our own accept/deny prompt + CertificateTrustStore
+    // instead (see needsPlainReconnect) rather than libcurl's own CA-chain validation -
+    // shared-hosting FTPS endpoints commonly present a certificate that's valid but
+    // doesn't perfectly chain/match a single customer's domain by strict CA rules.
     curl_easy_setopt(m_curl, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(m_curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_CERTINFO, 1L);
     curl_easy_setopt(m_curl, CURLOPT_CONNECTTIMEOUT, 15L);
     curl_easy_setopt(m_curl, CURLOPT_FTP_USE_EPSV, 1L);
     curl_easy_setopt(m_curl, CURLOPT_NOSIGNAL, 1L);
 }
 
-bool CurlFtpClient::connectTo(const ConnectParams &params, QString &error) {
+bool CurlFtpClient::connectTo(const ConnectParams &params, QString &error,
+                               const CertificateTrustCallback &trustCallback) {
     // FTP/FTPS has no concept of key-based auth at all (unlike SFTP) - reject rather than
     // silently falling back to password auth, so a misconfigured saved site fails loudly
     // instead of quietly authenticating with whatever happened to be in the password
@@ -159,6 +169,7 @@ bool CurlFtpClient::connectTo(const ConnectParams &params, QString &error) {
 
     m_params = params;
     m_params.port = params.port > 0 ? params.port : 21;
+    m_isSecure = false;
 
     m_curl = curl_easy_init();
     if (!m_curl) {
@@ -175,6 +186,89 @@ bool CurlFtpClient::connectTo(const ConnectParams &params, QString &error) {
         m_curl = nullptr;
         return false;
     }
+
+    // If the server offered a certificate that isn't trusted yet, trustCallback decides
+    // whether to accept it (continue encrypted) or deny it (restart the connection as
+    // plain FTP - an already-negotiated TLS control connection can't be downgraded in
+    // place, so this means a full reconnect).
+    if (needsPlainReconnect(trustCallback, params.host)) {
+        curl_easy_cleanup(m_curl);
+        m_curl = curl_easy_init();
+        if (!m_curl) {
+            error = "Could not initialize libcurl.";
+            return false;
+        }
+        applyCommonOptions();
+        curl_easy_setopt(m_curl, CURLOPT_USE_SSL, (long)CURLUSESSL_NONE);
+
+        std::vector<RemoteEntry> plainEntries;
+        if (!listDirectory("/", plainEntries, error)) {
+            curl_easy_cleanup(m_curl);
+            m_curl = nullptr;
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool CurlFtpClient::needsPlainReconnect(const CertificateTrustCallback &trustCallback,
+                                         const QString &host) {
+    struct curl_certinfo *certInfo = nullptr;
+    curl_easy_getinfo(m_curl, CURLINFO_CERTINFO, &certInfo);
+
+    if (!certInfo || certInfo->num_of_certs == 0) {
+        // CURLUSESSL_TRY fell back to plain FTP because the server never offered TLS at
+        // all - nothing to trust or deny.
+        m_isSecure = false;
+        return false;
+    }
+
+    // Index 0 is the leaf (server) certificate - the one whose identity actually matters
+    // here, not any intermediate/root CA certs that might follow it in the chain.
+    QMap<QString, QString> fields;
+    for (struct curl_slist *entry = certInfo->certinfo[0]; entry; entry = entry->next) {
+        QString line = QString::fromUtf8(entry->data);
+        int colon = line.indexOf(':');
+        if (colon > 0)
+            fields[line.left(colon)] = line.mid(colon + 1);
+    }
+
+    CertificateInfo info;
+    info.subject = fields.value("Subject");
+    info.issuer = fields.value("Issuer");
+    info.validFrom = fields.value("Start Date");
+    info.validTo = fields.value("Expire Date");
+
+    // Fingerprint: hash the full PEM text ("Cert", when the OpenSSL backend provides it)
+    // for a true certificate fingerprint; fall back to hashing the identifying fields
+    // together if that is not available - still changes if the certificate is ever
+    // replaced, which is what actually matters for deciding whether to re-prompt.
+    QByteArray fingerprintInput =
+        fields.contains("Cert")
+            ? fields.value("Cert").toUtf8()
+            : (info.subject + '|' + info.issuer + '|' + info.validFrom + '|' + info.validTo)
+                  .toUtf8();
+
+    unsigned char hash[EVP_MAX_MD_SIZE];
+    unsigned int hashLen = 0;
+    EVP_Digest(fingerprintInput.constData(), (size_t)fingerprintInput.size(), hash, &hashLen,
+               EVP_sha256(), nullptr);
+    info.fingerprint =
+        QString::fromLatin1(QByteArray(reinterpret_cast<char *>(hash), (int)hashLen).toHex(':').toUpper());
+
+    if (CertificateTrustStore::isTrusted(host, info.fingerprint)) {
+        m_isSecure = true;
+        return false;
+    }
+
+    if (trustCallback && trustCallback(info)) {
+        CertificateTrustStore::trust(host, info.fingerprint);
+        m_isSecure = true;
+        return false;
+    }
+
+    m_isSecure = false;
     return true;
 }
 
@@ -183,6 +277,7 @@ void CurlFtpClient::disconnectFrom() {
         curl_easy_cleanup(m_curl);
         m_curl = nullptr;
     }
+    m_isSecure = false;
 }
 
 bool CurlFtpClient::tryListMlsd(const QString &path, std::vector<RemoteEntry> &out) {

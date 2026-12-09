@@ -44,6 +44,10 @@ add_executable(Mark1Ftp
     src/TransferManager.cpp
     src/FolderIcon.h
     src/FolderIcon.cpp
+    src/CertificateTrustStore.h
+    src/CertificateTrustStore.cpp
+    src/CertificateTrustDialog.h
+    src/CertificateTrustDialog.cpp
 )
 
 target_link_libraries(Mark1Ftp PRIVATE

@@ -21,6 +21,29 @@ struct RemoteEntry {
 // uploaded/downloaded (0..total size) - used to drive that file's own progress bar.
 using TransferProgressCallback = std::function<void(qint64 transferred, qint64 total)>;
 
+// The server's TLS certificate, as shown in the accept/deny prompt the first time an
+// FTPS site is connected to. `fingerprint` is the trust key (SHA-256 over the cert's
+// identifying fields) checked against CertificateTrustStore on every later connection -
+// once accepted for a host, the prompt does not reappear unless the certificate changes.
+struct CertificateInfo {
+    QString subject;
+    QString issuer;
+    QString validFrom;
+    QString validTo;
+    QString fingerprint;
+};
+
+// Returns true to trust the certificate and proceed over FTPS, false to deny it (the
+// connection then falls back to plain, unencrypted FTP instead of failing outright).
+// Only ever invoked for a certificate connectTo() hasn't already seen trusted in
+// CertificateTrustStore - a host already accepted once never re-prompts. The real
+// implementation (MainWindow) shows a modal dialog and is only ever supplied for a
+// connectTo() call running on the GUI thread; clone()'s internal reconnect doesn't pass
+// one; it only matters if the server's cert changed since the main connection accepted
+// it, which conservatively will not be invoked (defaults to deny before ever asked to
+// handle this from the wrong thread).
+using CertificateTrustCallback = std::function<bool(const CertificateInfo &)>;
+
 // Everything needed to (re)establish one connection - a plain struct rather than more
 // connectTo() parameters because clone() needs to replay the exact same credentials on a
 // second connection, and because key-based auth needs two extra fields that plain FTP/FTPS
@@ -46,8 +69,14 @@ class IRemoteClient {
 public:
     virtual ~IRemoteClient() = default;
 
-    virtual bool connectTo(const ConnectParams &params, QString &error) = 0;
+    virtual bool connectTo(const ConnectParams &params, QString &error,
+                            const CertificateTrustCallback &trustCallback = {}) = 0;
     virtual void disconnectFrom() = 0;
+
+    // True once connected if the connection is actually encrypted - FTPS when the
+    // certificate was trusted (see CertificateTrustCallback), always true for SFTP (SSH
+    // is inherently encrypted), false for a plain unencrypted FTP connection.
+    virtual bool isSecure() const = 0;
 
     virtual bool listDirectory(const QString &path, std::vector<RemoteEntry> &out,
                                 QString &error) = 0;

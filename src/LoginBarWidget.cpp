@@ -18,6 +18,11 @@ LoginBarWidget::LoginBarWidget(QWidget *parent) : QWidget(parent) {
     m_statusLight->setStyleSheet("background-color: red; border-radius: 7px;");
     row->addWidget(m_statusLight);
 
+    m_padlockLabel = new QLabel(QString::fromUtf8("\xF0\x9F\x94\x92"), this); // lock emoji
+    m_padlockLabel->setToolTip("Connection is encrypted");
+    m_padlockLabel->hide();
+    row->addWidget(m_padlockLabel);
+
     row->addWidget(new QLabel("Host:", this));
     m_hostEdit = new QLineEdit(this);
     m_hostEdit->setFixedWidth(160);
@@ -130,6 +135,10 @@ void LoginBarWidget::setConnected(bool connected) {
         m_errorLabel->hide();
     if (!connected)
         populateSavedLogins(); // pick up anything just saved by this connection
+}
+
+void LoginBarWidget::setSecure(bool secure) {
+    m_padlockLabel->setVisible(secure);
 }
 
 void LoginBarWidget::showError(const QString &message) {

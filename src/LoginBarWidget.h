@@ -21,6 +21,10 @@ public:
 
 public slots:
     void setConnected(bool connected);
+    // Shows/hides the padlock between the status light and "Host:" - true once connected
+    // over FTPS with a trusted certificate, or over SFTP (always encrypted); false for
+    // plain FTP or while disconnected.
+    void setSecure(bool secure);
     void showError(const QString &message);
 
 signals:
@@ -39,6 +43,7 @@ private:
     void populateSavedLogins();
 
     QLabel *m_statusLight;
+    QLabel *m_padlockLabel;
     QLineEdit *m_hostEdit;
     QLineEdit *m_portEdit;
     QLineEdit *m_usernameEdit;

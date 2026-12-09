@@ -16,8 +16,14 @@ public:
     Sftp2Client();
     ~Sftp2Client() override;
 
-    bool connectTo(const ConnectParams &params, QString &error) override;
+    bool connectTo(const ConnectParams &params, QString &error,
+                   const CertificateTrustCallback &trustCallback = {}) override;
     void disconnectFrom() override;
+    // SSH is inherently encrypted - there's no "plain SFTP" to fall back to, so this is
+    // unconditionally true once connected (trustCallback is accepted but ignored; FTPS-
+    // style certificate trust doesn't apply here - SSH host-key verification is a
+    // related but separate concern, not yet implemented).
+    bool isSecure() const override { return true; }
 
     bool listDirectory(const QString &path, std::vector<RemoteEntry> &out,
                         QString &error) override;

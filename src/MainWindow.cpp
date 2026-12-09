@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 
+#include "CertificateTrustDialog.h"
 #include "CredentialStore.h"
 #include "CurlFtpClient.h"
 #include "LocalBrowserWidget.h"
@@ -94,8 +95,18 @@ void MainWindow::onConnectRequested(const QString &host, int port, const QString
     params.password = password; // passphrase, when keyFilePath is set - see ConnectParams
     params.privateKeyPath = keyFilePath;
 
+    // Only ever invoked for a certificate CertificateTrustStore hasn't already seen
+    // trusted for this host - shows a modal dialog, safe here since connectTo() always
+    // runs synchronously on the GUI thread for this call site (unlike TransferManager's
+    // worker-thread clone() calls, which never pass a callback at all - see
+    // CertificateTrustCallback's own comment).
+    CertificateTrustCallback trustCallback = [this, host](const CertificateInfo &cert) {
+        CertificateTrustDialog dialog(host, cert, this);
+        return dialog.exec() == QDialog::Accepted;
+    };
+
     QString error;
-    if (!client->connectTo(params, error)) {
+    if (!client->connectTo(params, error, trustCallback)) {
         QString hint;
         if (error.contains("time", Qt::CaseInsensitive))
             hint = QString(" This often means %1 isn't actually what this host/port combination "
@@ -110,6 +121,7 @@ void MainWindow::onConnectRequested(const QString &host, int port, const QString
     m_remoteBrowser->setClient(m_client.get());
     m_transferManager->setClient(m_client.get());
     m_loginBar->setConnected(true);
+    m_loginBar->setSecure(m_client->isSecure());
     statusBar()->showMessage("Connected to " + host + ".", 5000);
 
     if (remember) {
@@ -132,6 +144,7 @@ void MainWindow::onDisconnectRequested() {
         m_client->disconnectFrom();
     m_client.reset();
     m_loginBar->setConnected(false);
+    m_loginBar->setSecure(false);
     statusBar()->showMessage("Disconnected.", 5000);
 }
 

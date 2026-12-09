@@ -42,7 +42,8 @@ QString Sftp2Client::lastSftpError() const {
     return QStringLiteral("SFTP error code %1").arg(code);
 }
 
-bool Sftp2Client::connectTo(const ConnectParams &params, QString &error) {
+bool Sftp2Client::connectTo(const ConnectParams &params, QString &error,
+                             const CertificateTrustCallback &) {
     m_params = params;
     m_params.port = params.port > 0 ? params.port : 22;
 
