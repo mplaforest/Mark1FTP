@@ -1,0 +1,89 @@
+#pragma once
+
+#include "EntryModel.h"
+
+#include <QModelIndex>
+#include <QWidget>
+
+class QHBoxLayout;
+class QLabel;
+class QMenu;
+class QPushButton;
+class QTableView;
+
+// Shared chrome for both panes (local filesystem and remote FTP/SFTP): a clickable path
+// breadcrumb, an Up button, F5-to-refresh, and a right-click New Folder/Rename/Delete
+// context menu - mirrors ExifBatchEditor's remote browser panel, applied symmetrically to
+// both sides here since Mark 1 FTP's local pane is a real directory browser (not a
+// manually-loaded flat file list like the EXIF editor's was).
+class DirectoryBrowserWidget : public QWidget {
+    Q_OBJECT
+public:
+    explicit DirectoryBrowserWidget(QChar separator, QWidget *parent = nullptr);
+
+    QString currentPath() const { return m_currentPath; }
+    void navigateTo(const QString &path);
+    void refresh();
+
+signals:
+    void statusMessage(const QString &text, bool isError);
+    // Emitted after navigating somewhere new or refreshing - lets MainWindow keep the
+    // other pane's "upload/download target" in sync with whichever directory is showing.
+    void pathChanged(const QString &path);
+
+protected:
+    // --- Hooks subclasses implement ---
+    virtual bool doListEntries(const QString &path, QString &error) = 0;
+    virtual bool doCreateFolder(const QString &path, QString &error) { Q_UNUSED(path); Q_UNUSED(error); return false; }
+    virtual bool doRename(const QString &path, const QString &newName, QString &error) { Q_UNUSED(path); Q_UNUSED(newName); Q_UNUSED(error); return false; }
+    virtual bool doDelete(const QString &path, bool isDirectory, QString &error) { Q_UNUSED(path); Q_UNUSED(isDirectory); Q_UNUSED(error); return false; }
+    virtual QString combinePath(const QString &base, const QString &name) const;
+    virtual QString parentPath(const QString &path) const;
+    virtual bool isAtRoot(const QString &path) const;
+    virtual QString initialPath() const = 0;
+    // Called when a non-directory row is double-clicked - base class does nothing by
+    // default (e.g. local side could open the file; remote side ignores it).
+    virtual void onFileActivated(const QString &path) { Q_UNUSED(path); }
+
+    // Lets a subclass add its own context-menu actions (e.g. the remote pane's
+    // "Download..."), wired up with their own connect() calls rather than routed through
+    // onContextMenuRequested's own New Folder/Rename/Delete dispatch.
+    virtual void populateExtraContextMenuActions(QMenu &menu, const QModelIndex &index,
+                                                  bool hasSelection) {
+        Q_UNUSED(menu); Q_UNUSED(index); Q_UNUSED(hasSelection);
+    }
+
+    void setModel(EntryModel *model);
+    EntryModel *model() const { return m_model; }
+    // Clears the breadcrumb and current-path tracking (used on disconnect) - the model's
+    // own entries are the subclass's responsibility to clear alongside this.
+    void resetBreadcrumb();
+    QTableView *tableView() const { return m_tableView; }
+    void addToolbarWidget(QWidget *widget);
+
+    // Drop-target support (used by the remote pane to accept files dragged from the local
+    // pane for upload - the local pane doesn't override acceptsFileDrops(), so it stays a
+    // drag SOURCE only, matching ExifBatchEditor's upload-by-drag scope).
+    virtual bool acceptsFileDrops() const { return false; }
+    virtual void handleDroppedLocalFiles(const QStringList &paths) { Q_UNUSED(paths); }
+
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+
+private slots:
+    void onDoubleClicked(const QModelIndex &index);
+    void onContextMenuRequested(const QPoint &pos);
+    void onUpClicked();
+    void onBreadcrumbLinkActivated(const QString &link);
+
+private:
+    void buildBreadcrumb(const QString &path);
+
+    QChar m_separator;
+    QString m_currentPath;
+    EntryModel *m_model = nullptr;
+    QLabel *m_breadcrumb;
+    QTableView *m_tableView;
+    QHBoxLayout *m_toolbarLayout = nullptr;
+};

@@ -1,0 +1,393 @@
+#include "CurlFtpClient.h"
+
+#include <QDate>
+#include <QRegularExpression>
+#include <QUrl>
+#include <cstdio>
+
+namespace {
+
+size_t writeToString(char *ptr, size_t size, size_t nmemb, void *userdata) {
+    auto *out = static_cast<std::string *>(userdata);
+    out->append(ptr, size * nmemb);
+    return size * nmemb;
+}
+
+size_t writeToFile(char *ptr, size_t size, size_t nmemb, void *userdata) {
+    auto *file = static_cast<FILE *>(userdata);
+    return fwrite(ptr, size, nmemb, file);
+}
+
+size_t readFromFile(char *ptr, size_t size, size_t nmemb, void *userdata) {
+    auto *file = static_cast<FILE *>(userdata);
+    return fread(ptr, size, nmemb, file);
+}
+
+struct ProgressContext {
+    const TransferProgressCallback *callback;
+};
+
+int progressCallback(void *clientp, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal,
+                      curl_off_t ulnow) {
+    auto *ctx = static_cast<ProgressContext *>(clientp);
+    // ctx->callback is a pointer to the uploadFile/downloadFile parameter, which is
+    // always non-null - but the std::function IT POINTS TO can still be empty (a default-
+    // constructed/nullptr TransferProgressCallback, as callers that don't care about
+    // progress pass). Checking the pointer alone (as an earlier version of this code did)
+    // meant an empty std::function's operator() got invoked anyway, throwing
+    // std::bad_function_call - an exception escaping a C callback invoked by libcurl's
+    // internal (non-C++-aware) event loop, which is undefined behavior and crashed
+    // (STATUS_STACK_BUFFER_OVERRUN) rather than propagating cleanly. *ctx->callback checks
+    // whether the function object itself actually holds a callable target.
+    if (ctx->callback && *ctx->callback) {
+        if (ultotal > 0)
+            (*ctx->callback)(ulnow, ultotal);
+        else if (dltotal > 0)
+            (*ctx->callback)(dlnow, dltotal);
+    }
+    return 0;
+}
+
+// Parses one line of classic Unix "ls -l"-style LIST/SFTP output, e.g.
+// "drwxr-xr-x 2 user group 4096 Jan 01 12:34 dirname" (recent - time instead of year) or
+// "-rw-r--r-- 1 user group 1234 Jan 01  2023 filename.txt" (older - year instead of time).
+// Returns false if the line doesn't look like a directory listing entry at all (blank
+// lines, a leading "total N" line some servers emit, etc.) rather than throwing - callers
+// should just skip lines this returns false for.
+bool parseUnixListLine(const QString &line, RemoteEntry &entry) {
+    static const QRegularExpression re(
+        R"(^([\-dl])([rwxst\-]{9})\S*\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(\w{3}\s+\d{1,2}\s+(?:\d{4}|\d{1,2}:\d{2}))\s+(.+)$)");
+    auto match = re.match(line);
+    if (!match.hasMatch())
+        return false;
+
+    entry.isDirectory = match.captured(1) == "d";
+    entry.permissions = match.captured(2);
+    entry.size = match.captured(3).toLongLong();
+    entry.name = match.captured(5);
+
+    if (entry.name == "." || entry.name == "..")
+        return false;
+    // Symlinks appear as "name -> target" - keep just the name.
+    int arrow = entry.name.indexOf(" -> ");
+    if (arrow >= 0)
+        entry.name = entry.name.left(arrow);
+
+    QString dateStr = match.captured(4);
+    QDateTime parsed = QDateTime::fromString(dateStr, "MMM d yyyy");
+    if (!parsed.isValid()) {
+        // "Mon D HH:MM" form omits the year - assume this year, then nudge back a year
+        // if that would place it implausibly in the future (classic ls -l ambiguity).
+        parsed = QDateTime::fromString(dateStr + ' ' + QString::number(QDate::currentDate().year()),
+                                        "MMM d HH:mm yyyy");
+        if (parsed.isValid() && parsed > QDateTime::currentDateTime().addDays(1))
+            parsed = parsed.addYears(-1);
+    }
+    entry.modified = parsed;
+    return true;
+}
+
+// Parses one MLSD (RFC 3659) entry line, e.g.
+// "type=file;size=1234;modify=20231201120530;perm=adfr; filename.txt" - structured
+// key=value facts separated by ';', the final segment (after the last ';') is the name.
+bool parseMlsdLine(const QString &line, RemoteEntry &entry) {
+    int sep = line.lastIndexOf(';');
+    if (sep < 0)
+        return false;
+
+    QString facts = line.left(sep);
+    QString name = line.mid(sep + 1).trimmed();
+    if (name.isEmpty() || name == "." || name == "..")
+        return false;
+
+    entry.name = name;
+    for (const QString &fact : facts.split(';', Qt::SkipEmptyParts)) {
+        int eq = fact.indexOf('=');
+        if (eq < 0)
+            continue;
+        QString key = fact.left(eq).trimmed().toLower();
+        QString value = fact.mid(eq + 1).trimmed();
+        if (key == "type")
+            entry.isDirectory = (value == "dir" || value == "cdir" || value == "pdir");
+        else if (key == "size")
+            entry.size = value.toLongLong();
+        else if (key == "modify")
+            entry.modified = QDateTime::fromString(value, "yyyyMMddHHmmss");
+        else if (key == "perm")
+            entry.permissions = value;
+    }
+    return true;
+}
+
+} // namespace
+
+CurlFtpClient::CurlFtpClient() = default;
+
+CurlFtpClient::~CurlFtpClient() {
+    disconnectFrom();
+}
+
+QString CurlFtpClient::baseUrl(const QString &path) const {
+    QString p = path;
+    if (!p.startsWith('/'))
+        p = '/' + p;
+    return QStringLiteral("ftp://%1:%2%3").arg(m_host).arg(m_port).arg(QUrl::toPercentEncoding(p, "/"));
+}
+
+void CurlFtpClient::applyCommonOptions() {
+    curl_easy_setopt(m_curl, CURLOPT_USERNAME, m_username.toUtf8().constData());
+    curl_easy_setopt(m_curl, CURLOPT_PASSWORD, m_password.toUtf8().constData());
+    // Auto-negotiate FTPS: try TLS if the server offers it, continue in plain FTP if not -
+    // "smart enough to recognize when FTPS is available" rather than a user-facing toggle.
+    curl_easy_setopt(m_curl, CURLOPT_USE_SSL, (long)CURLUSESSL_TRY);
+    curl_easy_setopt(m_curl, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_CONNECTTIMEOUT, 15L);
+    curl_easy_setopt(m_curl, CURLOPT_FTP_USE_EPSV, 1L);
+    curl_easy_setopt(m_curl, CURLOPT_NOSIGNAL, 1L);
+}
+
+bool CurlFtpClient::connectTo(const QString &host, int port, const QString &username,
+                               const QString &password, QString &error) {
+    m_host = host;
+    m_port = port > 0 ? port : 21;
+    m_username = username;
+    m_password = password;
+
+    m_curl = curl_easy_init();
+    if (!m_curl) {
+        error = "Could not initialize libcurl.";
+        return false;
+    }
+    applyCommonOptions();
+
+    // Use a directory listing of the root as the connect/auth test, same idea as
+    // ExifBatchEditor's RemoteNavigateAsync("/") right after a successful connect.
+    std::vector<RemoteEntry> entries;
+    if (!listDirectory("/", entries, error)) {
+        curl_easy_cleanup(m_curl);
+        m_curl = nullptr;
+        return false;
+    }
+    return true;
+}
+
+void CurlFtpClient::disconnectFrom() {
+    if (m_curl) {
+        curl_easy_cleanup(m_curl);
+        m_curl = nullptr;
+    }
+}
+
+bool CurlFtpClient::tryListMlsd(const QString &path, std::vector<RemoteEntry> &out) {
+    std::string response;
+    curl_easy_setopt(m_curl, CURLOPT_URL, baseUrl(path).toUtf8().constData());
+    curl_easy_setopt(m_curl, CURLOPT_CUSTOMREQUEST, "MLSD");
+    curl_easy_setopt(m_curl, CURLOPT_WRITEFUNCTION, writeToString);
+    curl_easy_setopt(m_curl, CURLOPT_WRITEDATA, &response);
+    curl_easy_setopt(m_curl, CURLOPT_UPLOAD, 0L);
+
+    CURLcode res = curl_easy_perform(m_curl);
+    curl_easy_setopt(m_curl, CURLOPT_CUSTOMREQUEST, nullptr);
+    if (res != CURLE_OK)
+        return false;
+
+    out.clear();
+    QString text = QString::fromUtf8(response.c_str(), (int)response.size());
+    for (const QString &line : text.split(QRegularExpression("\r\n|\n"), Qt::SkipEmptyParts)) {
+        RemoteEntry entry;
+        if (parseMlsdLine(line, entry))
+            out.push_back(entry);
+    }
+    return true;
+}
+
+bool CurlFtpClient::listWithListCommand(const QString &path, std::vector<RemoteEntry> &out,
+                                         QString &error) {
+    std::string response;
+    QString url = baseUrl(path);
+    if (!url.endsWith('/'))
+        url += '/';
+    curl_easy_setopt(m_curl, CURLOPT_URL, url.toUtf8().constData());
+    curl_easy_setopt(m_curl, CURLOPT_CUSTOMREQUEST, nullptr);
+    curl_easy_setopt(m_curl, CURLOPT_DIRLISTONLY, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_WRITEFUNCTION, writeToString);
+    curl_easy_setopt(m_curl, CURLOPT_WRITEDATA, &response);
+    curl_easy_setopt(m_curl, CURLOPT_UPLOAD, 0L);
+
+    CURLcode res = curl_easy_perform(m_curl);
+    if (res != CURLE_OK) {
+        error = curl_easy_strerror(res);
+        return false;
+    }
+
+    out.clear();
+    QString text = QString::fromUtf8(response.c_str(), (int)response.size());
+    for (const QString &line : text.split(QRegularExpression("\r\n|\n"), Qt::SkipEmptyParts)) {
+        RemoteEntry entry;
+        if (parseUnixListLine(line, entry))
+            out.push_back(entry);
+    }
+    return true;
+}
+
+bool CurlFtpClient::listDirectory(const QString &path, std::vector<RemoteEntry> &out,
+                                   QString &error) {
+    if (!m_curl) {
+        error = "Not connected.";
+        return false;
+    }
+    // MLSD first (structured, reliable) - most modern FTP servers (vsftpd, Pure-FTPd,
+    // ProFTPD) support it. Falls back to classic LIST + ls-l-style text parsing for
+    // servers that don't.
+    if (tryListMlsd(path, out))
+        return true;
+    return listWithListCommand(path, out, error);
+}
+
+bool CurlFtpClient::uploadFile(const QString &localPath, const QString &remoteDirectory,
+                                const QString &remoteFileName,
+                                const TransferProgressCallback &progress, QString &error) {
+    if (!m_curl) {
+        error = "Not connected.";
+        return false;
+    }
+
+    FILE *file = fopen(localPath.toUtf8().constData(), "rb");
+    if (!file) {
+        error = "Could not open local file: " + localPath;
+        return false;
+    }
+
+    fseek(file, 0, SEEK_END);
+    long fileSize = ftell(file);
+    fseek(file, 0, SEEK_SET);
+
+    QString dir = remoteDirectory;
+    if (!dir.endsWith('/'))
+        dir += '/';
+    QString remotePath = dir + remoteFileName;
+
+    ProgressContext ctx{&progress};
+
+    curl_easy_setopt(m_curl, CURLOPT_URL, baseUrl(remotePath).toUtf8().constData());
+    curl_easy_setopt(m_curl, CURLOPT_CUSTOMREQUEST, nullptr);
+    curl_easy_setopt(m_curl, CURLOPT_UPLOAD, 1L);
+    curl_easy_setopt(m_curl, CURLOPT_FTP_CREATE_MISSING_DIRS, (long)CURLFTP_CREATE_DIR);
+    curl_easy_setopt(m_curl, CURLOPT_READFUNCTION, readFromFile);
+    curl_easy_setopt(m_curl, CURLOPT_READDATA, file);
+    curl_easy_setopt(m_curl, CURLOPT_INFILESIZE_LARGE, (curl_off_t)fileSize);
+    curl_easy_setopt(m_curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_XFERINFOFUNCTION, progressCallback);
+    curl_easy_setopt(m_curl, CURLOPT_XFERINFODATA, &ctx);
+
+    CURLcode res = curl_easy_perform(m_curl);
+    fclose(file);
+
+    curl_easy_setopt(m_curl, CURLOPT_UPLOAD, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_NOPROGRESS, 1L);
+    curl_easy_setopt(m_curl, CURLOPT_FTP_CREATE_MISSING_DIRS, (long)CURLFTP_CREATE_DIR_NONE);
+
+    if (res != CURLE_OK) {
+        error = curl_easy_strerror(res);
+        return false;
+    }
+    return true;
+}
+
+bool CurlFtpClient::downloadFile(const QString &remotePath, const QString &localPath,
+                                  const TransferProgressCallback &progress, QString &error) {
+    if (!m_curl) {
+        error = "Not connected.";
+        return false;
+    }
+
+    FILE *file = fopen(localPath.toUtf8().constData(), "wb");
+    if (!file) {
+        error = "Could not create local file: " + localPath;
+        return false;
+    }
+
+    ProgressContext ctx{&progress};
+
+    curl_easy_setopt(m_curl, CURLOPT_URL, baseUrl(remotePath).toUtf8().constData());
+    curl_easy_setopt(m_curl, CURLOPT_CUSTOMREQUEST, nullptr);
+    curl_easy_setopt(m_curl, CURLOPT_UPLOAD, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_WRITEFUNCTION, writeToFile);
+    curl_easy_setopt(m_curl, CURLOPT_WRITEDATA, file);
+    curl_easy_setopt(m_curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_XFERINFOFUNCTION, progressCallback);
+    curl_easy_setopt(m_curl, CURLOPT_XFERINFODATA, &ctx);
+
+    CURLcode res = curl_easy_perform(m_curl);
+    fclose(file);
+    curl_easy_setopt(m_curl, CURLOPT_NOPROGRESS, 1L);
+
+    if (res != CURLE_OK) {
+        error = curl_easy_strerror(res);
+        return false;
+    }
+    return true;
+}
+
+bool CurlFtpClient::runQuoteCommands(const QStringList &commands, QString &error) {
+    struct curl_slist *list = nullptr;
+    for (const QString &cmd : commands)
+        list = curl_slist_append(list, cmd.toUtf8().constData());
+
+    std::string response;
+    curl_easy_setopt(m_curl, CURLOPT_URL, baseUrl("/").toUtf8().constData());
+    curl_easy_setopt(m_curl, CURLOPT_CUSTOMREQUEST, nullptr);
+    curl_easy_setopt(m_curl, CURLOPT_UPLOAD, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_NOBODY, 1L);
+    curl_easy_setopt(m_curl, CURLOPT_QUOTE, list);
+    curl_easy_setopt(m_curl, CURLOPT_WRITEFUNCTION, writeToString);
+    curl_easy_setopt(m_curl, CURLOPT_WRITEDATA, &response);
+
+    CURLcode res = curl_easy_perform(m_curl);
+
+    curl_easy_setopt(m_curl, CURLOPT_QUOTE, nullptr);
+    curl_easy_setopt(m_curl, CURLOPT_NOBODY, 0L);
+    curl_slist_free_all(list);
+
+    if (res != CURLE_OK) {
+        error = curl_easy_strerror(res);
+        return false;
+    }
+    return true;
+}
+
+bool CurlFtpClient::deleteEntry(const QString &path, bool isDirectory, QString &error) {
+    if (!m_curl) {
+        error = "Not connected.";
+        return false;
+    }
+    QString cmd = (isDirectory ? "RMD " : "DELE ") + path;
+    return runQuoteCommands({cmd}, error);
+}
+
+bool CurlFtpClient::renameEntry(const QString &path, const QString &newName, QString &error) {
+    if (!m_curl) {
+        error = "Not connected.";
+        return false;
+    }
+    int lastSlash = path.lastIndexOf('/');
+    QString dir = lastSlash <= 0 ? QString() : path.left(lastSlash);
+    QString newPath = dir + '/' + newName;
+    return runQuoteCommands({"RNFR " + path, "RNTO " + newPath}, error);
+}
+
+bool CurlFtpClient::createDirectory(const QString &path, QString &error) {
+    if (!m_curl) {
+        error = "Not connected.";
+        return false;
+    }
+    return runQuoteCommands({"MKD " + path}, error);
+}
+
+std::unique_ptr<IRemoteClient> CurlFtpClient::clone(QString &error) {
+    auto other = std::make_unique<CurlFtpClient>();
+    if (!other->connectTo(m_host, m_port, m_username, m_password, error))
+        return nullptr;
+    return other;
+}
