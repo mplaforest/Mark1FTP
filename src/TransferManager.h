@@ -48,7 +48,7 @@ private:
     void ensureWorkersRunning();
     void workerThreadMain();
 
-    static constexpr int kMaxWorkers = 4;
+    static constexpr int kMaxWorkers = 5;
 
     IRemoteClient *m_client = nullptr; // not owned
     std::mutex m_mutex;

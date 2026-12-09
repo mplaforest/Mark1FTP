@@ -11,6 +11,7 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QPushButton>
+#include <QSortFilterProxyModel>
 #include <QTableView>
 #include <QVBoxLayout>
 
@@ -44,6 +45,20 @@ DirectoryBrowserWidget::DirectoryBrowserWidget(QChar separator, QWidget *parent)
     m_tableView->horizontalHeader()->setStretchLastSection(true);
     m_tableView->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_tableView->setContextMenuPolicy(Qt::CustomContextMenu);
+    // No grid lines, and a compact row height (measured from the actual font rather than
+    // a guessed pixel constant, so it stays correct across platforms/DPI/font settings).
+    m_tableView->setShowGrid(false);
+    m_tableView->setStyleSheet("QTableView::item { padding: 1px; }");
+    m_tableView->verticalHeader()->setDefaultSectionSize(m_tableView->fontMetrics().height() + 4);
+    // Clicking a column header (Name, Size, ...) sorts by it - QSortFilterProxyModel sits
+    // between the view and the real EntryModel so the model itself doesn't need its own
+    // sort() implementation. Indexes the view hands back are PROXY indexes afterward, so
+    // every place below that calls into m_model needs mapToSource() first.
+    m_proxyModel = new QSortFilterProxyModel(this);
+    m_proxyModel->setSortCaseSensitivity(Qt::CaseInsensitive);
+    m_tableView->setModel(m_proxyModel);
+    m_tableView->setSortingEnabled(true);
+    m_tableView->sortByColumn(1, Qt::AscendingOrder); // Name column, not the icon column
     m_tableView->installEventFilter(this);
     connect(m_tableView, &QTableView::doubleClicked, this, &DirectoryBrowserWidget::onDoubleClicked);
     connect(m_tableView, &QTableView::customContextMenuRequested, this,
@@ -57,7 +72,7 @@ void DirectoryBrowserWidget::addToolbarWidget(QWidget *widget) {
 
 void DirectoryBrowserWidget::setModel(EntryModel *model) {
     m_model = model;
-    m_tableView->setModel(model);
+    m_proxyModel->setSourceModel(model);
 }
 
 bool DirectoryBrowserWidget::eventFilter(QObject *watched, QEvent *event) {
@@ -136,10 +151,10 @@ void DirectoryBrowserWidget::buildBreadcrumb(const QString &path) {
     m_breadcrumb->setText(html);
 }
 
-void DirectoryBrowserWidget::onDoubleClicked(const QModelIndex &index) {
+void DirectoryBrowserWidget::onDoubleClicked(const QModelIndex &proxyIndex) {
     if (!m_model)
         return;
-    int row = index.row();
+    int row = m_proxyModel->mapToSource(proxyIndex).row();
     if (m_model->isDirectoryAt(row)) {
         QString name = m_model->nameAt(row);
         QString target = (name == "..") ? parentPath(m_currentPath) : combinePath(m_currentPath, name);
@@ -153,9 +168,10 @@ void DirectoryBrowserWidget::onContextMenuRequested(const QPoint &pos) {
     if (!m_model)
         return;
 
-    QModelIndex index = m_tableView->indexAt(pos);
-    if (index.isValid())
-        m_tableView->selectRow(index.row());
+    QModelIndex proxyIndex = m_tableView->indexAt(pos);
+    if (proxyIndex.isValid())
+        m_tableView->selectRow(proxyIndex.row());
+    QModelIndex index = m_proxyModel->mapToSource(proxyIndex);
 
     bool hasSelection = index.isValid() && !m_model->isParentEntryAt(index.row());
 

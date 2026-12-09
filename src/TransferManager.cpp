@@ -52,7 +52,15 @@ void TransferManager::ensureWorkersRunning() {
         std::lock_guard<std::mutex> lock(m_mutex);
         queueSize = m_queue.size();
     }
-    int wanted = (int)std::min<size_t>(queueSize, kMaxWorkers);
+    // Deliberately NOT "min(queueSize, kMaxWorkers)" - that looked right but caused
+    // exactly the "uploads one at a time" bug: if a file is dropped while one worker is
+    // already busy, queueSize at THAT instant is just 1, so wanted came out to 1 and no
+    // second worker ever started - the new file just waited for the busy worker to loop
+    // back around, serializing every upload that doesn't happen to land in the queue in
+    // the same instant as an earlier one. Any pending work at all should try to bring the
+    // full worker count online; a worker that starts and finds the queue already drained
+    // by faster siblings just exits immediately - cheap and harmless.
+    int wanted = queueSize > 0 ? kMaxWorkers : 0;
     while (m_activeWorkers < wanted) {
         m_activeWorkers++;
         m_workers.emplace_back(&TransferManager::workerThreadMain, this);

@@ -9,6 +9,7 @@ class QHBoxLayout;
 class QLabel;
 class QMenu;
 class QPushButton;
+class QSortFilterProxyModel;
 class QTableView;
 
 // Shared chrome for both panes (local filesystem and remote FTP/SFTP): a clickable path
@@ -83,6 +84,7 @@ private:
     QChar m_separator;
     QString m_currentPath;
     EntryModel *m_model = nullptr;
+    QSortFilterProxyModel *m_proxyModel;
     QLabel *m_breadcrumb;
     QTableView *m_tableView;
     QHBoxLayout *m_toolbarLayout = nullptr;
