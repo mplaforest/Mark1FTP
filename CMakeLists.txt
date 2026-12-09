@@ -48,6 +48,8 @@ add_executable(Mark1Ftp
     src/CertificateTrustStore.cpp
     src/CertificateTrustDialog.h
     src/CertificateTrustDialog.cpp
+    src/ConfigureDialog.h
+    src/ConfigureDialog.cpp
 )
 
 target_link_libraries(Mark1Ftp PRIVATE

@@ -26,6 +26,9 @@ public slots:
     // plain FTP or while disconnected.
     void setSecure(bool secure);
     void showError(const QString &message);
+    // Re-reads CredentialStore into the Quick Connect dropdown - called after Configure
+    // adds/edits a saved site, so it shows up without needing to restart the app.
+    void populateSavedLogins();
 
 signals:
     // password is reinterpreted as the key's passphrase when keyFilePath is non-empty -
@@ -40,8 +43,6 @@ private slots:
     void onSavedLoginSelected(int index);
 
 private:
-    void populateSavedLogins();
-
     QLabel *m_statusLight;
     QLabel *m_padlockLabel;
     QLineEdit *m_hostEdit;

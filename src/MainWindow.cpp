@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include "CertificateTrustDialog.h"
+#include "ConfigureDialog.h"
 #include "CredentialStore.h"
 #include "CurlFtpClient.h"
 #include "LocalBrowserWidget.h"
@@ -23,12 +24,17 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     setWindowTitle("Mark 1 FTP v1.0.0");
     resize(1400, 900);
 
-    // Menu bar skeleton only for now - no slots wired up yet, these are placeholders
-    // until Configure/Book Marks/About are actually designed. QMainWindow always renders
-    // its menu bar above the central widget (the login bar lives inside that), so this
-    // satisfies "a menu bar above the connection bar" with no extra layout work needed.
+    // QMainWindow always renders its menu bar above the central widget (the login bar
+    // lives inside that), so this satisfies "a menu bar above the connection bar" with no
+    // extra layout work needed. Book Marks/About are still just placeholders - only
+    // Configure is wired up so far.
     QMenu *fileMenu = menuBar()->addMenu("File");
-    fileMenu->addAction("Configure");
+    QAction *configureAction = fileMenu->addAction("Configure");
+    connect(configureAction, &QAction::triggered, this, [this]() {
+        ConfigureDialog dialog(this);
+        if (dialog.exec() == QDialog::Accepted)
+            m_loginBar->populateSavedLogins();
+    });
     fileMenu->addAction("Book Marks");
 
     QMenu *helpMenu = menuBar()->addMenu("Help");
