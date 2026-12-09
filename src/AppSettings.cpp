@@ -4,6 +4,7 @@
 #include <QSettings>
 #include <QStyle>
 #include <QStyleFactory>
+#include <QWidget>
 
 namespace AppSettings {
 
@@ -64,6 +65,21 @@ void applyToApplication() {
     qApp->setStyle(QStyleFactory::create("Fusion"));
     qApp->setPalette(theme() == Theme::Dark ? darkPalette() : qApp->style()->standardPalette());
     qApp->setFont(font());
+
+    // Any widget with its OWN style sheet set (the file/remote browser panels' QTableViews
+    // set one to kill grid lines/padding - see DirectoryBrowserWidget) caches the palette
+    // it was styled under at the time; QApplication::setPalette() alone does not
+    // invalidate that cache, so those specific widgets silently kept their old colors
+    // until something else forced a repolish - this is why the bug only showed up on the
+    // file/FTP panels specifically, and why clicking Dark a second time "fixed" it (the
+    // second apply happened to coincide with an unrelated repaint that caught them up).
+    // Explicitly unpolishing/polishing every widget forces that recompute immediately, for
+    // every widget, not just ones without a local style sheet.
+    for (QWidget *widget : qApp->allWidgets()) {
+        widget->style()->unpolish(widget);
+        widget->style()->polish(widget);
+        widget->update();
+    }
 }
 
 } // namespace AppSettings
