@@ -52,6 +52,10 @@ add_executable(Mark1Ftp
     src/ConfigureDialog.cpp
     src/BookMarksDialog.h
     src/BookMarksDialog.cpp
+    src/AppSettings.h
+    src/AppSettings.cpp
+    src/SettingsDialog.h
+    src/SettingsDialog.cpp
 )
 
 target_link_libraries(Mark1Ftp PRIVATE

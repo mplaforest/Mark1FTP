@@ -8,6 +8,7 @@
 #include "LocalBrowserWidget.h"
 #include "LoginBarWidget.h"
 #include "RemoteBrowserWidget.h"
+#include "SettingsDialog.h"
 #include "Sftp2Client.h"
 #include "TransferManager.h"
 
@@ -27,7 +28,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
     // QMainWindow always renders its menu bar above the central widget (the login bar
     // lives inside that), so this satisfies "a menu bar above the connection bar" with no
-    // extra layout work needed. Settings/About are still just placeholders.
+    // extra layout work needed. About is still just a placeholder.
     QMenu *fileMenu = menuBar()->addMenu("File");
     QAction *serversAction = fileMenu->addAction("Servers");
     connect(serversAction, &QAction::triggered, this, [this]() {
@@ -41,7 +42,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         if (dialog.exec() == QDialog::Accepted)
             m_loginBar->populateSavedLogins();
     });
-    fileMenu->addAction("Settings");
+    QAction *settingsAction = fileMenu->addAction("Settings");
+    connect(settingsAction, &QAction::triggered, this,
+            [this]() { SettingsDialog(this).exec(); });
 
     QMenu *helpMenu = menuBar()->addMenu("Help");
     helpMenu->addAction("About");
