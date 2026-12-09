@@ -17,8 +17,9 @@ LoginBarWidget::LoginBarWidget(QWidget *parent) : QWidget(parent) {
     m_statusLight->setStyleSheet("background-color: red; border-radius: 7px;");
     row->addWidget(m_statusLight);
 
-    m_padlockLabel = new QLabel(QString::fromUtf8("\xF0\x9F\x94\x92"), this); // lock emoji
-    m_padlockLabel->setToolTip("Connection is encrypted");
+    m_padlockLabel = new QLabel(this);
+    m_padlockLabel->setTextFormat(Qt::RichText);
+    m_padlockLabel->setAlignment(Qt::AlignCenter);
     m_padlockLabel->hide();
     row->addWidget(m_padlockLabel);
 
@@ -132,8 +133,23 @@ void LoginBarWidget::setConnected(bool connected) {
         populateSavedLogins(); // pick up anything just saved by this connection
 }
 
-void LoginBarWidget::setSecure(bool secure) {
-    m_padlockLabel->setVisible(secure);
+void LoginBarWidget::setSecure(bool secure, RemoteProtocol protocol) {
+    if (!secure) {
+        m_padlockLabel->hide();
+        return;
+    }
+
+    if (protocol == RemoteProtocol::Sftp) {
+        // Key emoji with a small "SSH" caption underneath, so SFTP (SSH's own transport
+        // encryption) reads as visually distinct from an FTPS padlock rather than reusing
+        // the same icon for two different protocols' security.
+        m_padlockLabel->setText(QString::fromUtf8("\xF0\x9F\x94\x91<br><span style='font-size:7pt;'>SSH</span>"));
+        m_padlockLabel->setToolTip("Connection is encrypted (SFTP/SSH)");
+    } else {
+        m_padlockLabel->setText(QString::fromUtf8("\xF0\x9F\x94\x92")); // lock emoji
+        m_padlockLabel->setToolTip("Connection is encrypted (FTPS)");
+    }
+    m_padlockLabel->show();
 }
 
 void LoginBarWidget::showError(const QString &message) {

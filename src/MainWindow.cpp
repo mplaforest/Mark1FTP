@@ -132,7 +132,7 @@ void MainWindow::onConnectRequested(const QString &host, int port, const QString
     m_remoteBrowser->setClient(m_client.get());
     m_transferManager->setClient(m_client.get());
     m_loginBar->setConnected(true);
-    m_loginBar->setSecure(m_client->isSecure());
+    m_loginBar->setSecure(m_client->isSecure(), protocol);
     statusBar()->showMessage("Connected to " + host + ".", 5000);
 
     // Every successful connection is auto-saved as a Book Mark if it's new - no more
@@ -168,7 +168,7 @@ void MainWindow::onDisconnectRequested() {
         m_client->disconnectFrom();
     m_client.reset();
     m_loginBar->setConnected(false);
-    m_loginBar->setSecure(false);
+    m_loginBar->setSecure(false, RemoteProtocol::Ftp); // protocol is irrelevant when hiding
     statusBar()->showMessage("Disconnected.", 5000);
 }
 

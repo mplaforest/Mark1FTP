@@ -20,10 +20,10 @@ public:
 
 public slots:
     void setConnected(bool connected);
-    // Shows/hides the padlock between the status light and "Host:" - true once connected
-    // over FTPS with a trusted certificate, or over SFTP (always encrypted); false for
-    // plain FTP or while disconnected.
-    void setSecure(bool secure);
+    // Shows/hides the security indicator between the status light and "Host:" - a
+    // padlock for FTPS with a trusted certificate, a key+"SSH" for SFTP (always
+    // encrypted), hidden for plain FTP or while disconnected.
+    void setSecure(bool secure, RemoteProtocol protocol);
     void showError(const QString &message);
     // Re-reads CredentialStore into the Quick Connect dropdown - called after Configure
     // adds/edits a saved site, so it shows up without needing to restart the app.
