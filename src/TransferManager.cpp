@@ -1,4 +1,5 @@
 #include "TransferManager.h"
+#include "AppSettings.h"
 
 #include <QFileInfo>
 
@@ -60,7 +61,7 @@ void TransferManager::ensureWorkersRunning() {
     // the same instant as an earlier one. Any pending work at all should try to bring the
     // full worker count online; a worker that starts and finds the queue already drained
     // by faster siblings just exits immediately - cheap and harmless.
-    int wanted = queueSize > 0 ? kMaxWorkers : 0;
+    int wanted = queueSize > 0 ? AppSettings::concurrentTransfers() : 0;
     while (m_activeWorkers < wanted) {
         m_activeWorkers++;
         m_workers.emplace_back(&TransferManager::workerThreadMain, this);

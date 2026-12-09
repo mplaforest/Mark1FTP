@@ -1,4 +1,6 @@
 #include "Sftp2Client.h"
+#include "AppSettings.h"
+#include "SpeedLimiter.h"
 
 #include <QFileInfo>
 #include <cstdio>
@@ -185,6 +187,8 @@ bool Sftp2Client::uploadFile(const QString &localPath, const QString &remoteDire
         return false;
     }
 
+    SpeedLimiter limiter(AppSettings::speedLimitEnabled() ? (qint64)AppSettings::uploadLimitKiBs() * 1024 : 0);
+
     char buffer[32768];
     size_t total = 0;
     size_t n;
@@ -199,6 +203,7 @@ bool Sftp2Client::uploadFile(const QString &localPath, const QString &remoteDire
                 ok = false;
                 break;
             }
+            limiter.throttle(written);
             p += written;
             remaining -= (size_t)written;
         }
@@ -240,6 +245,8 @@ bool Sftp2Client::downloadFile(const QString &remotePath, const QString &localPa
         return false;
     }
 
+    SpeedLimiter limiter(AppSettings::speedLimitEnabled() ? (qint64)AppSettings::downloadLimitKiBs() * 1024 : 0);
+
     char buffer[32768];
     ssize_t n;
     qint64 total = 0;
@@ -250,6 +257,7 @@ bool Sftp2Client::downloadFile(const QString &remotePath, const QString &localPa
             ok = false;
             break;
         }
+        limiter.throttle(n);
         total += n;
         if (progress)
             progress(total, totalSize);

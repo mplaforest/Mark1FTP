@@ -1,7 +1,9 @@
 #include "CurlFtpClient.h"
+#include "AppSettings.h"
 #include "CertificateTrustStore.h"
 
 #include <QDate>
+#include <QFileInfo>
 #include <QMap>
 #include <QRegularExpression>
 #include <QUrl>
@@ -371,9 +373,16 @@ bool CurlFtpClient::uploadFile(const QString &localPath, const QString &remoteDi
 
     ProgressContext ctx{&progress};
 
+    bool ascii = AppSettings::shouldTransferAsAscii(remoteFileName);
+    curl_off_t uploadLimit = AppSettings::speedLimitEnabled()
+                                  ? (curl_off_t)AppSettings::uploadLimitKiBs() * 1024
+                                  : 0;
+
     curl_easy_setopt(m_curl, CURLOPT_URL, baseUrl(remotePath).toUtf8().constData());
     curl_easy_setopt(m_curl, CURLOPT_CUSTOMREQUEST, nullptr);
     curl_easy_setopt(m_curl, CURLOPT_UPLOAD, 1L);
+    curl_easy_setopt(m_curl, CURLOPT_TRANSFERTEXT, ascii ? 1L : 0L);
+    curl_easy_setopt(m_curl, CURLOPT_MAX_SEND_SPEED_LARGE, uploadLimit);
     curl_easy_setopt(m_curl, CURLOPT_FTP_CREATE_MISSING_DIRS, (long)CURLFTP_CREATE_DIR);
     curl_easy_setopt(m_curl, CURLOPT_READFUNCTION, readFromFile);
     curl_easy_setopt(m_curl, CURLOPT_READDATA, file);
@@ -388,6 +397,8 @@ bool CurlFtpClient::uploadFile(const QString &localPath, const QString &remoteDi
     curl_easy_setopt(m_curl, CURLOPT_UPLOAD, 0L);
     curl_easy_setopt(m_curl, CURLOPT_NOPROGRESS, 1L);
     curl_easy_setopt(m_curl, CURLOPT_FTP_CREATE_MISSING_DIRS, (long)CURLFTP_CREATE_DIR_NONE);
+    curl_easy_setopt(m_curl, CURLOPT_TRANSFERTEXT, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_MAX_SEND_SPEED_LARGE, (curl_off_t)0);
 
     if (res != CURLE_OK) {
         error = curl_easy_strerror(res);
@@ -411,9 +422,16 @@ bool CurlFtpClient::downloadFile(const QString &remotePath, const QString &local
 
     ProgressContext ctx{&progress};
 
+    bool ascii = AppSettings::shouldTransferAsAscii(QFileInfo(remotePath).fileName());
+    curl_off_t downloadLimit = AppSettings::speedLimitEnabled()
+                                    ? (curl_off_t)AppSettings::downloadLimitKiBs() * 1024
+                                    : 0;
+
     curl_easy_setopt(m_curl, CURLOPT_URL, baseUrl(remotePath).toUtf8().constData());
     curl_easy_setopt(m_curl, CURLOPT_CUSTOMREQUEST, nullptr);
     curl_easy_setopt(m_curl, CURLOPT_UPLOAD, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_TRANSFERTEXT, ascii ? 1L : 0L);
+    curl_easy_setopt(m_curl, CURLOPT_MAX_RECV_SPEED_LARGE, downloadLimit);
     curl_easy_setopt(m_curl, CURLOPT_WRITEFUNCTION, writeToFile);
     curl_easy_setopt(m_curl, CURLOPT_WRITEDATA, file);
     curl_easy_setopt(m_curl, CURLOPT_NOPROGRESS, 0L);
@@ -423,6 +441,8 @@ bool CurlFtpClient::downloadFile(const QString &remotePath, const QString &local
     CURLcode res = curl_easy_perform(m_curl);
     fclose(file);
     curl_easy_setopt(m_curl, CURLOPT_NOPROGRESS, 1L);
+    curl_easy_setopt(m_curl, CURLOPT_TRANSFERTEXT, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_MAX_RECV_SPEED_LARGE, (curl_off_t)0);
 
     if (res != CURLE_OK) {
         error = curl_easy_strerror(res);

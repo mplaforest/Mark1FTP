@@ -56,6 +56,10 @@ add_executable(Mark1Ftp
     src/AppSettings.cpp
     src/SettingsDialog.h
     src/SettingsDialog.cpp
+    src/SpeedLimiter.h
+    src/SpeedLimiter.cpp
+    src/SpeedLimitDialog.h
+    src/SpeedLimitDialog.cpp
 )
 
 target_link_libraries(Mark1Ftp PRIVATE

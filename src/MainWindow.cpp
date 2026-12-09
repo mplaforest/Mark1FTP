@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 
+#include "AppSettings.h"
 #include "BookMarksDialog.h"
 #include "CertificateTrustDialog.h"
 #include "ConfigureDialog.h"
@@ -10,8 +11,10 @@
 #include "RemoteBrowserWidget.h"
 #include "SettingsDialog.h"
 #include "Sftp2Client.h"
+#include "SpeedLimitDialog.h"
 #include "TransferManager.h"
 
+#include <QActionGroup>
 #include <QHeaderView>
 #include <QMenu>
 #include <QMenuBar>
@@ -45,6 +48,40 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     QAction *settingsAction = fileMenu->addAction("Settings");
     connect(settingsAction, &QAction::triggered, this,
             [this]() { SettingsDialog(this).exec(); });
+
+    QMenu *transferMenu = menuBar()->addMenu("Transfer");
+
+    QMenu *transferTypeMenu = transferMenu->addMenu("Transfer Type");
+    auto *transferTypeGroup = new QActionGroup(this);
+    transferTypeGroup->setExclusive(true);
+    struct { const char *label; AppSettings::TransferType type; } transferTypes[] = {
+        {"Auto", AppSettings::TransferType::Auto},
+        {"ASCII", AppSettings::TransferType::Ascii},
+        {"Binary", AppSettings::TransferType::Binary},
+    };
+    for (const auto &entry : transferTypes) {
+        QAction *action = transferTypeMenu->addAction(entry.label);
+        action->setCheckable(true);
+        action->setChecked(AppSettings::transferType() == entry.type);
+        transferTypeGroup->addAction(action);
+        connect(action, &QAction::triggered, this,
+                [type = entry.type]() { AppSettings::setTransferType(type); });
+    }
+
+    QMenu *concurrentMenu = transferMenu->addMenu("Concurrent Transfers");
+    auto *concurrentGroup = new QActionGroup(this);
+    concurrentGroup->setExclusive(true);
+    for (int i = 1; i <= 5; ++i) {
+        QAction *action = concurrentMenu->addAction(QString::number(i));
+        action->setCheckable(true);
+        action->setChecked(AppSettings::concurrentTransfers() == i);
+        concurrentGroup->addAction(action);
+        connect(action, &QAction::triggered, this,
+                [i]() { AppSettings::setConcurrentTransfers(i); });
+    }
+
+    QAction *speedAction = transferMenu->addAction("Speed...");
+    connect(speedAction, &QAction::triggered, this, [this]() { SpeedLimitDialog(this).exec(); });
 
     QMenu *helpMenu = menuBar()->addMenu("Help");
     helpMenu->addAction("About");

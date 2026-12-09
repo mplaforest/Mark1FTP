@@ -11,9 +11,10 @@
 #include <vector>
 
 // Multi-threaded upload/download queue - mirrors ExifBatchEditor's UploadDroppedFilesAsync:
-// up to kMaxWorkers independently-cloned connections pull tasks off one shared queue until
-// it's empty (round-robin via contention rather than static pre-assigned buckets, which
-// balances naturally when files vary in size). Each worker is a plain std::thread; Qt's
+// up to AppSettings::concurrentTransfers() (File > Transfer > Concurrent Transfers, 1-5)
+// independently-cloned connections pull tasks off one shared queue until it's empty
+// (round-robin via contention rather than static pre-assigned buckets, which balances
+// naturally when files vary in size). Each worker is a plain std::thread; Qt's
 // signal/slot system marshals its progress/status signals back to the GUI thread
 // automatically since TransferManager itself lives there.
 class TransferManager : public QObject {
@@ -47,8 +48,6 @@ private:
 
     void ensureWorkersRunning();
     void workerThreadMain();
-
-    static constexpr int kMaxWorkers = 5;
 
     IRemoteClient *m_client = nullptr; // not owned
     std::mutex m_mutex;

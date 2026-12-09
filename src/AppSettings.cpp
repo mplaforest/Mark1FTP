@@ -1,6 +1,8 @@
 #include "AppSettings.h"
 
 #include <QApplication>
+#include <QFileInfo>
+#include <QSet>
 #include <QSettings>
 #include <QStyle>
 #include <QStyleFactory>
@@ -80,6 +82,75 @@ void applyToApplication() {
         widget->style()->polish(widget);
         widget->update();
     }
+}
+
+TransferType transferType() {
+    QSettings settings;
+    int value = settings.value("transfer/type", 0).toInt();
+    if (value == 1) return TransferType::Ascii;
+    if (value == 2) return TransferType::Binary;
+    return TransferType::Auto;
+}
+
+void setTransferType(TransferType type) {
+    QSettings settings;
+    settings.setValue("transfer/type", (int)type);
+}
+
+bool shouldTransferAsAscii(const QString &fileName) {
+    TransferType type = transferType();
+    if (type == TransferType::Ascii) return true;
+    if (type == TransferType::Binary) return false;
+
+    // Auto - the same short list of recognized plain-text extensions other FTP clients
+    // (e.g. FileZilla) default to for their own Auto mode.
+    static const QSet<QString> textExtensions = {
+        "txt", "htm", "html", "xml", "csv", "log", "ini",  "cfg", "conf", "json",
+        "md",  "yml", "yaml", "sh",  "bat", "c",   "cpp",  "h",   "hpp",  "py",
+        "js",  "css", "sql",  "php", "pl",  "rb",  "java", "ts",
+    };
+    return textExtensions.contains(QFileInfo(fileName).suffix().toLower());
+}
+
+int concurrentTransfers() {
+    QSettings settings;
+    int value = settings.value("transfer/concurrentTransfers", 5).toInt();
+    return qBound(1, value, 5);
+}
+
+void setConcurrentTransfers(int count) {
+    QSettings settings;
+    settings.setValue("transfer/concurrentTransfers", qBound(1, count, 5));
+}
+
+bool speedLimitEnabled() {
+    QSettings settings;
+    return settings.value("transfer/speedLimitEnabled", false).toBool();
+}
+
+void setSpeedLimitEnabled(bool enabled) {
+    QSettings settings;
+    settings.setValue("transfer/speedLimitEnabled", enabled);
+}
+
+int downloadLimitKiBs() {
+    QSettings settings;
+    return settings.value("transfer/downloadLimitKiBs", 0).toInt();
+}
+
+void setDownloadLimitKiBs(int kibs) {
+    QSettings settings;
+    settings.setValue("transfer/downloadLimitKiBs", qMax(0, kibs));
+}
+
+int uploadLimitKiBs() {
+    QSettings settings;
+    return settings.value("transfer/uploadLimitKiBs", 0).toInt();
+}
+
+void setUploadLimitKiBs(int kibs) {
+    QSettings settings;
+    settings.setValue("transfer/uploadLimitKiBs", qMax(0, kibs));
 }
 
 } // namespace AppSettings
