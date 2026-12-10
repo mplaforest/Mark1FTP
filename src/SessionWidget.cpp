@@ -115,6 +115,10 @@ void SessionWidget::refreshSavedLogins() {
     m_loginBar->populateSavedLogins();
 }
 
+QString SessionWidget::currentRemotePath() const {
+    return m_remoteBrowser->currentPath();
+}
+
 void SessionWidget::onConnectRequested(const QString &host, int port, const QString &username,
                                         const QString &password, const QString &keyFilePath) {
     RemoteProtocol protocol = port == 22 ? RemoteProtocol::Sftp : RemoteProtocol::Ftp;
@@ -161,6 +165,11 @@ void SessionWidget::onConnectRequested(const QString &host, int port, const QStr
     // use the same snapshot rather than querying CredentialStore twice.
     SavedLogin existing;
     bool alreadySaved = CredentialStore::findMatching(protocol, host, port, username, existing);
+
+    m_connectedProtocol = protocol;
+    m_connectedHost = host;
+    m_connectedPort = port;
+    m_connectedUsername = username;
 
     m_client = std::move(client);
     m_remoteBrowser->setClient(m_client.get());
@@ -209,6 +218,9 @@ void SessionWidget::onDisconnectRequested() {
     if (m_client)
         m_client->disconnectFrom();
     m_client.reset();
+    m_connectedHost.clear();
+    m_connectedPort = 0;
+    m_connectedUsername.clear();
     m_loginBar->setConnected(false);
     m_loginBar->setSecure(false, RemoteProtocol::Ftp); // protocol is irrelevant when hiding
     emit statusMessage("Disconnected.", false);

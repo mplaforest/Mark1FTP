@@ -6,11 +6,13 @@
 
 class QCheckBox;
 class QComboBox;
+class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
 class QRadioButton;
 class QWidget;
+class SessionWidget;
 
 // File > Configure - create a brand-new saved site, or edit an existing one's connection
 // details and SSH key settings. A dropdown picks "New..." or any existing saved login;
@@ -19,7 +21,11 @@ class QWidget;
 class ConfigureDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit ConfigureDialog(QWidget *parent = nullptr);
+    // activeSession (may be null) is whichever tab was focused when this dialog was
+    // opened - if it's currently connected to the same site being edited, Default Path
+    // pre-fills with wherever that session is actually browsing right now, instead of
+    // whatever was previously saved.
+    explicit ConfigureDialog(SessionWidget *activeSession, QWidget *parent = nullptr);
 
 private slots:
     void onHostSelected(int index);
@@ -34,6 +40,7 @@ private:
     void clearFields();
     void updateSshSectionVisibility();
     void updateKeyModeVisibility();
+    void showPathError(const QString &message);
 
     QComboBox *m_hostSelector;
 
@@ -43,6 +50,7 @@ private:
     QLineEdit *m_passwordEdit;
     QPushButton *m_passwordEyeButton;
     QLineEdit *m_defaultPathEdit;
+    QLabel *m_pathErrorLabel;
 
     QCheckBox *m_sshCheckBox;
     QWidget *m_sshSection;
@@ -59,4 +67,5 @@ private:
     // carried forward from whatever was loaded so saving other changes here doesn't
     // silently wipe it back to empty.
     QString m_currentAlias;
+    SessionWidget *m_activeSession;
 };

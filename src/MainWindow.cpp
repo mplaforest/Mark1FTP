@@ -27,7 +27,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     QMenu *fileMenu = menuBar()->addMenu("File");
     QAction *serversAction = fileMenu->addAction("Servers");
     connect(serversAction, &QAction::triggered, this, [this]() {
-        ConfigureDialog dialog(this);
+        auto *activeSession = qobject_cast<SessionWidget *>(m_tabs->currentWidget());
+        ConfigureDialog dialog(activeSession, this);
         if (dialog.exec() == QDialog::Accepted) {
             for (int i = 0; i < m_tabs->count(); ++i)
                 static_cast<SessionWidget *>(m_tabs->widget(i))->refreshSavedLogins();

@@ -1,7 +1,13 @@
 #include "ConfigureDialog.h"
 
+#include "CurlFtpClient.h"
+#include "SessionWidget.h"
+#include "Sftp2Client.h"
+
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCursor>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
@@ -47,7 +53,8 @@ QString writePastedKeyToFile(const QString &host, const QString &username, const
 
 } // namespace
 
-ConfigureDialog::ConfigureDialog(QWidget *parent) : QDialog(parent) {
+ConfigureDialog::ConfigureDialog(SessionWidget *activeSession, QWidget *parent)
+    : QDialog(parent), m_activeSession(activeSession) {
     setWindowTitle("Servers");
     setMinimumWidth(420);
 
@@ -141,6 +148,12 @@ ConfigureDialog::ConfigureDialog(QWidget *parent) : QDialog(parent) {
 
     layout->addWidget(m_sshSection);
 
+    m_pathErrorLabel = new QLabel(this);
+    m_pathErrorLabel->setStyleSheet("color: red;");
+    m_pathErrorLabel->setWordWrap(true);
+    m_pathErrorLabel->hide();
+    layout->addWidget(m_pathErrorLabel);
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &ConfigureDialog::onSave);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -164,6 +177,7 @@ void ConfigureDialog::populateHostSelector() {
 }
 
 void ConfigureDialog::onHostSelected(int index) {
+    m_pathErrorLabel->hide();
     if (index <= 0 || index - 1 >= m_savedLogins.size()) {
         clearFields();
         return;
@@ -194,8 +208,21 @@ void ConfigureDialog::loadLogin(const SavedLogin &login) {
     m_usernameEdit->setText(login.username);
     m_passwordEdit->setText(login.password);
     m_passwordEyeButton->setChecked(false);
-    m_defaultPathEdit->setText(login.defaultPath);
     m_currentAlias = login.alias;
+
+    // If this same site is live and connected in the tab that had focus when Servers was
+    // opened, pre-fill with wherever it's actually browsing right now rather than the
+    // previously-saved value - lets the user just hit Save to bookmark their current
+    // location instead of having to type the path out.
+    QString defaultPath = login.defaultPath;
+    if (m_activeSession && m_activeSession->isConnected() &&
+        m_activeSession->connectedProtocol() == login.protocol &&
+        m_activeSession->connectedHost() == login.host &&
+        m_activeSession->connectedPort() == login.port &&
+        m_activeSession->connectedUsername() == login.username) {
+        defaultPath = m_activeSession->currentRemotePath();
+    }
+    m_defaultPathEdit->setText(defaultPath);
 
     bool usesKey = login.authMethod == AuthMethod::PublicKey;
     m_sshCheckBox->setChecked(usesKey);
@@ -230,6 +257,7 @@ void ConfigureDialog::onBrowseKeyFile() {
 }
 
 void ConfigureDialog::onSave() {
+    m_pathErrorLabel->hide();
     QString host = m_hostEdit->text().trimmed();
     int port = m_portEdit->text().toInt();
     if (host.isEmpty() || port <= 0 || port > 65535) {
@@ -270,6 +298,48 @@ void ConfigureDialog::onSave() {
         login.password = m_passwordEdit->text();
     }
 
+    // Default Path is only worth checking if one was actually entered - an empty path
+    // just means "start at the server root", which is always valid. Validated by actually
+    // connecting and listing it, since there's no way to know a remote directory exists
+    // without asking the real server. No trust callback is passed for an untrusted FTPS
+    // certificate - this connection only ever checks a path and is torn right back down,
+    // never used for anything else, so it silently proceeds in plain FTP rather than
+    // popping a certificate prompt as a side effect of clicking Save.
+    if (!login.defaultPath.isEmpty()) {
+        std::unique_ptr<IRemoteClient> client = login.protocol == RemoteProtocol::Sftp
+                                                     ? std::unique_ptr<IRemoteClient>(new Sftp2Client())
+                                                     : std::unique_ptr<IRemoteClient>(new CurlFtpClient());
+        ConnectParams params;
+        params.host = login.host;
+        params.port = login.port;
+        params.username = login.username;
+        params.password = login.password;
+        params.privateKeyPath = login.keyFilePath;
+
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        QString error;
+        bool connected = client->connectTo(params, error);
+        std::vector<RemoteEntry> entries;
+        bool pathOk = connected && client->listDirectory(login.defaultPath, entries, error);
+        if (connected)
+            client->disconnectFrom();
+        QApplication::restoreOverrideCursor();
+
+        if (!connected) {
+            showPathError("Could not connect to verify the default path: " + error);
+            return;
+        }
+        if (!pathOk) {
+            showPathError("Invalid directory: " + login.defaultPath);
+            return;
+        }
+    }
+
     CredentialStore::saveOrUpdate(login);
     accept();
+}
+
+void ConfigureDialog::showPathError(const QString &message) {
+    m_pathErrorLabel->setText(message);
+    m_pathErrorLabel->show();
 }

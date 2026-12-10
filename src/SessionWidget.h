@@ -28,6 +28,16 @@ public:
     // keeps an independent copy rather than sharing one LoginBarWidget.
     void refreshSavedLogins();
 
+    // Identity of the currently connected server, if any - File > Servers uses these to
+    // pre-fill Default Path with wherever this session is actually browsing right now,
+    // when its selected saved site matches what's live here.
+    bool isConnected() const { return m_client != nullptr; }
+    RemoteProtocol connectedProtocol() const { return m_connectedProtocol; }
+    QString connectedHost() const { return m_connectedHost; }
+    int connectedPort() const { return m_connectedPort; }
+    QString connectedUsername() const { return m_connectedUsername; }
+    QString currentRemotePath() const;
+
 signals:
     void statusMessage(const QString &text, bool isError);
     // Emitted on connect/disconnect so MainWindow can keep this session's tab label
@@ -66,4 +76,9 @@ private:
 
     std::unique_ptr<IRemoteClient> m_client;
     QMap<qint64, int> m_transferRowById;
+
+    RemoteProtocol m_connectedProtocol = RemoteProtocol::Ftp;
+    QString m_connectedHost;
+    int m_connectedPort = 0;
+    QString m_connectedUsername;
 };
