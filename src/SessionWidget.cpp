@@ -11,7 +11,9 @@
 #include "TransferManager.h"
 
 #include <QDateTime>
+#include <QEvent>
 #include <QFrame>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QProgressBar>
 #include <QSplitter>
@@ -56,7 +58,10 @@ SessionWidget::SessionWidget(QWidget *parent) : QWidget(parent) {
 
     m_transferTable = new QTableWidget(0, 3, this);
     m_transferTable->setHorizontalHeaderLabels({"File", "Direction", "Status"});
-    m_transferTable->horizontalHeader()->setStretchLastSection(true);
+    // Explicit File/Status percentages (see updateTransferColumnWidths) replace the old
+    // stretch-last-section behavior, which used to let Status consume 100% of whatever
+    // space was left - the whole point here is for it to stop well short of that.
+    m_transferTable->horizontalHeader()->setStretchLastSection(false);
     m_transferTable->verticalHeader()->setVisible(false);
     m_transferTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     // Same grid-removal fix as the browser panes (see DirectoryBrowserWidget) - plain
@@ -66,6 +71,7 @@ SessionWidget::SessionWidget(QWidget *parent) : QWidget(parent) {
     m_transferTable->setStyleSheet(
         "QTableWidget { gridline-color: transparent; } QTableWidget::item { padding: 1px; border: none; }");
     m_transferTable->verticalHeader()->setDefaultSectionSize(m_transferTable->fontMetrics().height() + 6);
+    m_transferTable->installEventFilter(this);
     mainSplitter->addWidget(m_transferTable);
     mainSplitter->setSizes({780, 120});
 
@@ -78,6 +84,31 @@ SessionWidget::SessionWidget(QWidget *parent) : QWidget(parent) {
     connect(m_transferManager, &TransferManager::itemStatus, this, &SessionWidget::onTransferItemStatus);
     connect(m_transferManager, &TransferManager::transferFinished, this,
             &SessionWidget::onTransferFinished);
+}
+
+bool SessionWidget::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_transferTable && event->type() == QEvent::Resize) {
+        // Deferred rather than called directly - an event filter runs BEFORE the target's
+        // own event handling, which for a resize means QAbstractScrollArea hasn't resized
+        // the actual viewport child widget yet at this point - viewport()->width() would
+        // still report the PREVIOUS size. Queuing this for the next event-loop iteration
+        // lets that internal layout finish first.
+        QMetaObject::invokeMethod(this, &SessionWidget::updateTransferColumnWidths,
+                                   Qt::QueuedConnection);
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void SessionWidget::updateTransferColumnWidths() {
+    int w = m_transferTable->viewport()->width();
+    if (w <= 0)
+        return;
+    m_transferTable->setColumnWidth(0, (int)(w * 0.40)); // File
+    m_transferTable->setColumnWidth(2, (int)(w * 0.20)); // Status - the rest of the width
+                                                          // (Direction's own, untouched,
+                                                          // width plus whatever remains)
+                                                          // is left as blank trailing space
+                                                          // rather than stretched to fill.
 }
 
 void SessionWidget::refreshSavedLogins() {
@@ -188,10 +219,19 @@ void SessionWidget::onTransferItemAdded(qint64 id, const QString &fileName, cons
     m_transferTable->setItem(row, 0, new QTableWidgetItem(fileName));
     m_transferTable->setItem(row, 1, new QTableWidgetItem(direction));
 
-    auto *progressBar = new QProgressBar(m_transferTable);
+    // A cell widget set via setCellWidget is normally stretched to fill the entire row
+    // height - wrapping the bar in a plain container with a centering layout is what
+    // actually lets it render at its own requested (much shorter) height instead.
+    auto *progressBar = new QProgressBar();
     progressBar->setRange(0, 100);
     progressBar->setValue(0);
-    m_transferTable->setCellWidget(row, 2, progressBar);
+    progressBar->setFixedHeight(qMax(1, m_transferTable->fontMetrics().height() / 2));
+
+    auto *container = new QWidget(m_transferTable);
+    auto *containerLayout = new QHBoxLayout(container);
+    containerLayout->setContentsMargins(0, 0, 0, 0);
+    containerLayout->addWidget(progressBar, 0, Qt::AlignVCenter);
+    m_transferTable->setCellWidget(row, 2, container);
 
     m_transferRowById[id] = row;
 }
@@ -200,7 +240,10 @@ void SessionWidget::onTransferItemProgress(qint64 id, qint64 transferred, qint64
     if (!m_transferRowById.contains(id))
         return;
     int row = m_transferRowById[id];
-    auto *progressBar = qobject_cast<QProgressBar *>(m_transferTable->cellWidget(row, 2));
+    // cellWidget(row, 2) is the centering container added in onTransferItemAdded, not the
+    // QProgressBar itself - look it up as a child instead.
+    QWidget *container = m_transferTable->cellWidget(row, 2);
+    auto *progressBar = container ? container->findChild<QProgressBar *>() : nullptr;
     if (progressBar && total > 0)
         progressBar->setValue((int)((transferred * 100) / total));
 }

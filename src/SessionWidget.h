@@ -47,7 +47,17 @@ private slots:
     void onTransferItemStatus(qint64 id, const QString &status);
     void onTransferFinished();
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
+    // File/Status are percentages of the transfer table's own width, recomputed on every
+    // resize rather than set once - a fixed pixel width would stop matching those
+    // percentages the moment the window/splitter is resized. Direction is deliberately
+    // left alone here (not touched at all) - its width is whatever it already is.
+    void updateTransferColumnWidths();
+
+
     LoginBarWidget *m_loginBar;
     LocalBrowserWidget *m_localBrowser;
     RemoteBrowserWidget *m_remoteBrowser;
