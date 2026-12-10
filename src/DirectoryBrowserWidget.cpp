@@ -258,17 +258,25 @@ void DirectoryBrowserWidget::onContextMenuRequested(const QPoint &pos) {
 void DirectoryBrowserWidget::dragEnterEvent(QDragEnterEvent *event) {
     if (acceptsFileDrops() && event->mimeData()->hasUrls())
         event->acceptProposedAction();
+    else if (acceptsRemoteDrops() && event->mimeData()->hasFormat(kRemotePathsMimeType))
+        event->acceptProposedAction();
 }
 
 void DirectoryBrowserWidget::dropEvent(QDropEvent *event) {
-    if (!acceptsFileDrops() || !event->mimeData()->hasUrls())
-        return;
-    QStringList paths;
-    for (const QUrl &url : event->mimeData()->urls()) {
-        if (url.isLocalFile())
-            paths << url.toLocalFile();
+    if (acceptsFileDrops() && event->mimeData()->hasUrls()) {
+        QStringList paths;
+        for (const QUrl &url : event->mimeData()->urls()) {
+            if (url.isLocalFile())
+                paths << url.toLocalFile();
+        }
+        if (!paths.isEmpty())
+            handleDroppedLocalFiles(paths);
+        event->acceptProposedAction();
+    } else if (acceptsRemoteDrops() && event->mimeData()->hasFormat(kRemotePathsMimeType)) {
+        QStringList paths = QString::fromUtf8(event->mimeData()->data(kRemotePathsMimeType))
+                                 .split('\n', Qt::SkipEmptyParts);
+        if (!paths.isEmpty())
+            handleDroppedRemotePaths(paths);
+        event->acceptProposedAction();
     }
-    if (!paths.isEmpty())
-        handleDroppedLocalFiles(paths);
-    event->acceptProposedAction();
 }

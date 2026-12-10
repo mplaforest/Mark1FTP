@@ -32,6 +32,9 @@ protected:
     bool doDelete(const QString &path, bool isDirectory, QString &error) override;
     QString initialPath() const override { return "/"; }
     void handleDroppedLocalFiles(const QStringList &paths) override;
+    // Double-clicking a remote file downloads it, same as the right-click Download action -
+    // reuses the same downloadRequested signal, so SessionWidget only has one handler.
+    void onFileActivated(const QString &path) override;
     void populateExtraContextMenuActions(QMenu &menu, const QModelIndex &index,
                                           bool hasSelection) override;
 

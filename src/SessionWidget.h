@@ -51,6 +51,8 @@ private slots:
     void onDisconnectRequested();
     void onUploadRequested(const QStringList &localPaths, const QString &remoteDir);
     void onDownloadRequested(const QString &remotePath, const QString &fileName);
+    void onLocalFileActivatedForUpload(const QString &localPath);
+    void onRemoteFilesDroppedForDownload(const QStringList &remotePaths);
 
     void onTransferItemAdded(qint64 id, const QString &fileName, const QString &direction);
     void onTransferItemProgress(qint64 id, qint64 transferred, qint64 total);

@@ -26,6 +26,12 @@ public:
     // this first rather than blindly combining it into a bogus path.
     bool isAtRealPath() const { return !isAtRoot(currentPath()); }
 
+signals:
+    // Emitted when a local file is double-clicked (upload) or a remote file/selection is
+    // dropped onto this pane (download) - SessionWidget wires both to the transfer queue.
+    void fileActivatedForUpload(const QString &localPath);
+    void remoteDownloadRequested(const QStringList &remotePaths);
+
 protected:
     bool doListEntries(const QString &path, QString &error) override;
     bool doCreateFolder(const QString &path, QString &error) override;
@@ -36,6 +42,9 @@ protected:
     bool isAtRoot(const QString &path) const override;
     QString initialPath() const override;
     void buildBreadcrumb(const QString &path) override;
+    void onFileActivated(const QString &path) override;
+    bool acceptsRemoteDrops() const override { return true; }
+    void handleDroppedRemotePaths(const QStringList &remotePaths) override;
 
 private:
     LocalEntryModel *m_model;

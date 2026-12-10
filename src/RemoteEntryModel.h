@@ -5,6 +5,8 @@
 
 #include <vector>
 
+class QMimeData;
+
 // Columns mirror ExifBatchEditor's remote GridView: Icon / Name / Size / Type / Modified /
 // Permissions. The folder icon is drawn solid (see FolderIcon.h), not a font glyph.
 class RemoteEntryModel : public EntryModel {
@@ -13,6 +15,12 @@ public:
 
     // hasParent=true inserts a synthetic ".." row at the top (hidden at the remote root).
     void setEntries(const std::vector<RemoteEntry> &entries, bool hasParent);
+    // The directory these entries came from - needed to build full paths for drag-out
+    // (see mimeData()), since entries only ever store their own bare name.
+    void setCurrentPath(const QString &path) { m_currentPath = path; }
+
+    Qt::ItemFlags flags(const QModelIndex &index) const override;
+    QMimeData *mimeData(const QModelIndexList &indexes) const override;
 
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     int columnCount(const QModelIndex &parent = QModelIndex()) const override;
@@ -31,6 +39,9 @@ public:
     bool isSymlink(const QString &name) const;
 
 private:
+    QString fullPathAt(int row) const;
+
     std::vector<RemoteEntry> m_entries;
     bool m_hasParent = false;
+    QString m_currentPath;
 };

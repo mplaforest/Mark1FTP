@@ -1,5 +1,8 @@
 #include "RemoteEntryModel.h"
+#include "DirectoryBrowserWidget.h"
 #include "FolderIcon.h"
+
+#include <QMimeData>
 
 namespace {
 enum Column { ColIcon = 0, ColName, ColSize, ColType, ColModified, ColPermissions, ColumnCount };
@@ -60,6 +63,44 @@ bool RemoteEntryModel::isSymlink(const QString &name) const {
             return entry.isSymlink;
     }
     return false;
+}
+
+QString RemoteEntryModel::fullPathAt(int row) const {
+    QString base = m_currentPath;
+    while (base.size() > 1 && base.endsWith('/'))
+        base.chop(1);
+    return base + '/' + nameAt(row);
+}
+
+Qt::ItemFlags RemoteEntryModel::flags(const QModelIndex &index) const {
+    Qt::ItemFlags f = EntryModel::flags(index);
+    // The ".." parent row isn't a real downloadable entry - everything else is at least
+    // draggable; mimeData() below is what actually decides whether a directory row (not a
+    // symlink) contributes anything to the drag.
+    if (!isParentEntryAt(index.row()))
+        f |= Qt::ItemIsDragEnabled;
+    return f;
+}
+
+QMimeData *RemoteEntryModel::mimeData(const QModelIndexList &indexes) const {
+    QStringList paths;
+    for (const QModelIndex &index : indexes) {
+        if (index.column() != 0 || isParentEntryAt(index.row()))
+            continue;
+        // Directories aren't draggable-to-download (downloading is single-file only,
+        // same scope as the right-click Download action) - a symlink is allowed through
+        // since FTP's own isDirectory guess for one may turn out to be wrong anyway.
+        if (isDirectoryAt(index.row()) && !isSymlink(nameAt(index.row())))
+            continue;
+        paths << fullPathAt(index.row());
+    }
+    paths.removeDuplicates();
+    if (paths.isEmpty())
+        return nullptr;
+
+    auto *mime = new QMimeData();
+    mime->setData(DirectoryBrowserWidget::kRemotePathsMimeType, paths.join('\n').toUtf8());
+    return mime;
 }
 
 QString RemoteEntryModel::nameAt(int row) const {

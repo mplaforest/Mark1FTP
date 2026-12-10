@@ -130,3 +130,11 @@ void LocalBrowserWidget::buildBreadcrumb(const QString &path) {
 
     setBreadcrumbHtml(html);
 }
+
+void LocalBrowserWidget::onFileActivated(const QString &path) {
+    emit fileActivatedForUpload(path);
+}
+
+void LocalBrowserWidget::handleDroppedRemotePaths(const QStringList &remotePaths) {
+    emit remoteDownloadRequested(remotePaths);
+}

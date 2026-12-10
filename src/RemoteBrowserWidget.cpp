@@ -8,6 +8,12 @@
 RemoteBrowserWidget::RemoteBrowserWidget(QWidget *parent) : DirectoryBrowserWidget('/', parent) {
     m_model = new RemoteEntryModel(this);
     setModel(m_model);
+
+    // Lets the view drag rows OUT (for drag-to-download onto the local pane) - the
+    // viewport's own drop acceptance is left alone (still NoDragDrop), so incoming drops
+    // keep going through this widget's own dragEnterEvent/dropEvent override exactly as
+    // they already did for local-file-drop uploads.
+    tableView()->setDragEnabled(true);
 }
 
 void RemoteBrowserWidget::setClient(IRemoteClient *client) {
@@ -32,6 +38,7 @@ bool RemoteBrowserWidget::doListEntries(const QString &path, QString &error) {
     if (!m_client->listDirectory(path, entries, error))
         return false;
     m_model->setEntries(entries, path != "/");
+    m_model->setCurrentPath(path);
     return true;
 }
 
@@ -69,6 +76,10 @@ void RemoteBrowserWidget::handleDroppedLocalFiles(const QStringList &paths) {
         emit statusMessage("Folders can't be dragged to upload - drag individual files.", true);
     if (!files.isEmpty())
         emit uploadRequested(files, currentPath());
+}
+
+void RemoteBrowserWidget::onFileActivated(const QString &path) {
+    emit downloadRequested(path, path.section('/', -1));
 }
 
 void RemoteBrowserWidget::populateExtraContextMenuActions(QMenu &menu, const QModelIndex &index,

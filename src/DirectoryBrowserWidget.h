@@ -26,6 +26,13 @@ public:
     void navigateTo(const QString &path);
     void refresh();
 
+    // Internal MIME type used to recognize an in-app drag of remote file paths (for
+    // remote-to-local download via drag-and-drop) - distinct from a real local-file drag
+    // (QMimeData::hasUrls()), and never meaningful to any other application. Public so
+    // RemoteEntryModel::mimeData() (which builds the drag payload) can reference the same
+    // literal as dragEnterEvent/dropEvent below, without risk of the two drifting apart.
+    static constexpr const char *kRemotePathsMimeType = "application/x-mark1ftp-remotepaths";
+
 signals:
     void statusMessage(const QString &text, bool isError);
     // Emitted after navigating somewhere new or refreshing - lets MainWindow keep the
@@ -67,6 +74,12 @@ protected:
     // drag SOURCE only, matching ExifBatchEditor's upload-by-drag scope).
     virtual bool acceptsFileDrops() const { return false; }
     virtual void handleDroppedLocalFiles(const QStringList &paths) { Q_UNUSED(paths); }
+
+    // Mirror image of the above, for the opposite direction - the local pane accepts a
+    // drag of remote paths (dropped from the remote pane) to trigger a download, while the
+    // remote pane stays a drag SOURCE only for this.
+    virtual bool acceptsRemoteDrops() const { return false; }
+    virtual void handleDroppedRemotePaths(const QStringList &remotePaths) { Q_UNUSED(remotePaths); }
 
     bool eventFilter(QObject *watched, QEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;

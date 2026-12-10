@@ -52,6 +52,10 @@ SessionWidget::SessionWidget(QWidget *parent) : QWidget(parent) {
             &SessionWidget::onUploadRequested);
     connect(m_remoteBrowser, &RemoteBrowserWidget::downloadRequested, this,
             &SessionWidget::onDownloadRequested);
+    connect(m_localBrowser, &LocalBrowserWidget::fileActivatedForUpload, this,
+            &SessionWidget::onLocalFileActivatedForUpload);
+    connect(m_localBrowser, &LocalBrowserWidget::remoteDownloadRequested, this,
+            &SessionWidget::onRemoteFilesDroppedForDownload);
 
     auto *mainSplitter = new QSplitter(Qt::Vertical, this);
     mainSplitter->addWidget(browserSplitter);
@@ -243,6 +247,23 @@ void SessionWidget::onDownloadRequested(const QString &remotePath, const QString
     }
     QString localPath = m_localBrowser->currentPath() + '/' + fileName;
     m_transferManager->enqueueDownload(remotePath, localPath);
+}
+
+void SessionWidget::onLocalFileActivatedForUpload(const QString &localPath) {
+    // Double-clicking a local file has no equivalent of acceptsFileDrops() gating it on
+    // "already connected" the way drag-drop upload does - checked explicitly here instead.
+    if (!m_client) {
+        emit statusMessage("Connect to a server before uploading.", true);
+        return;
+    }
+    onUploadRequested({localPath}, m_remoteBrowser->currentPath());
+}
+
+void SessionWidget::onRemoteFilesDroppedForDownload(const QStringList &remotePaths) {
+    // Reuses onDownloadRequested's own "This PC" guard and path-building for each file,
+    // rather than duplicating that logic here for a multi-file drop.
+    for (const QString &remotePath : remotePaths)
+        onDownloadRequested(remotePath, remotePath.section('/', -1));
 }
 
 void SessionWidget::onTransferItemAdded(qint64 id, const QString &fileName, const QString &direction) {
