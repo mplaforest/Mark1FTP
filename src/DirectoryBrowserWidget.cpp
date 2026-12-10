@@ -4,16 +4,16 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QEvent>
-#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeyEvent>
-#include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
-#include <QPushButton>
+#include <QMouseEvent>
 #include <QSortFilterProxyModel>
 #include <QStringList>
 #include <QTableView>
+#include <QTextBrowser>
 #include <QVBoxLayout>
 
 DirectoryBrowserWidget::DirectoryBrowserWidget(QChar separator, QWidget *parent)
@@ -23,21 +23,26 @@ DirectoryBrowserWidget::DirectoryBrowserWidget(QChar separator, QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
 
-    m_toolbarLayout = new QHBoxLayout();
-    auto *upButton = new QPushButton(QString::fromUtf8("\xE2\xAC\x86"), this); // U+2B06 up arrow
-    upButton->setToolTip("Up");
-    upButton->setFixedWidth(32);
-    connect(upButton, &QPushButton::clicked, this, &DirectoryBrowserWidget::onUpClicked);
-    m_toolbarLayout->addWidget(upButton);
-    m_toolbarLayout->addStretch(1);
-    layout->addLayout(m_toolbarLayout);
-
-    m_breadcrumb = new QLabel(this);
-    m_breadcrumb->setTextFormat(Qt::RichText);
-    m_breadcrumb->setWordWrap(true);
-    connect(m_breadcrumb, &QLabel::linkActivated, this,
-            &DirectoryBrowserWidget::onBreadcrumbLinkActivated);
+    // Explorer-style path bar: clickable breadcrumb segments by default; clicking empty
+    // space past the segments (or typing a shortcut - none yet) swaps in m_pathEdit, a
+    // plain editable field showing the raw path, which swaps back on Enter/Escape/losing
+    // focus. Both event-filtered rather than subclassed, consistent with the F5 handling
+    // on m_tableView below.
+    m_breadcrumb = new QTextBrowser(this);
+    m_breadcrumb->setLineWrapMode(QTextEdit::NoWrap);
+    m_breadcrumb->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_breadcrumb->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_breadcrumb->setFrameShape(QFrame::NoFrame);
+    m_breadcrumb->setFixedHeight(m_breadcrumb->fontMetrics().height() + 10);
+    m_breadcrumb->setStyleSheet("QTextBrowser { background: transparent; }");
+    m_breadcrumb->installEventFilter(this);
     layout->addWidget(m_breadcrumb);
+
+    m_pathEdit = new QLineEdit(this);
+    connect(m_pathEdit, &QLineEdit::returnPressed, this, &DirectoryBrowserWidget::onPathEditReturnPressed);
+    m_pathEdit->installEventFilter(this);
+    m_pathEdit->hide();
+    layout->addWidget(m_pathEdit);
 
     m_tableView = new QTableView(this);
     m_tableView->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -75,10 +80,6 @@ DirectoryBrowserWidget::DirectoryBrowserWidget(QChar separator, QWidget *parent)
     layout->addWidget(m_tableView);
 }
 
-void DirectoryBrowserWidget::addToolbarWidget(QWidget *widget) {
-    m_toolbarLayout->addWidget(widget);
-}
-
 void DirectoryBrowserWidget::setModel(EntryModel *model) {
     m_model = model;
     m_proxyModel->setSourceModel(model);
@@ -92,23 +93,80 @@ bool DirectoryBrowserWidget::eventFilter(QObject *watched, QEvent *event) {
             return true;
         }
     }
+
+    if (watched == m_breadcrumb &&
+        (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease)) {
+        // Click handling happens on release (so a press-drag-release elsewhere doesn't
+        // navigate), but BOTH are consumed - this read-only browser has nothing useful of
+        // its own to do with either (no in-place text editing, no selection worth keeping).
+        if (event->type() == QEvent::MouseButtonRelease) {
+            auto *mouseEvent = static_cast<QMouseEvent *>(event);
+            // anchorAt() returns the href text VERBATIM (not a QUrl) - deliberately not
+            // using QTextBrowser's own anchorClicked(QUrl) signal, since QUrl parsing would
+            // misinterpret a Windows drive letter ("I:/...") as a one-letter URL scheme and
+            // silently lose it.
+            QString anchor = m_breadcrumb->anchorAt(mouseEvent->pos());
+            if (anchor.isEmpty())
+                enterPathEditMode();
+            else
+                navigateTo(anchor);
+        }
+        return true;
+    }
+
+    if (watched == m_pathEdit) {
+        if (event->type() == QEvent::KeyPress &&
+            static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+            exitPathEditMode();
+            return true;
+        }
+        if (event->type() == QEvent::FocusOut) {
+            // Clicking away cancels the edit without navigating, same as Explorer's own
+            // address bar - a successful Enter already calls exitPathEditMode() itself
+            // (harmless if this fires again right after, from the focus that move causes).
+            exitPathEditMode();
+        }
+    }
+
     return QWidget::eventFilter(watched, event);
 }
 
-void DirectoryBrowserWidget::navigateTo(const QString &path) {
+bool DirectoryBrowserWidget::navigateTo(const QString &path) {
     QString error;
     if (!doListEntries(path, error)) {
         emit statusMessage(error, true);
-        return;
+        return false;
     }
     m_currentPath = path;
     buildBreadcrumb(path);
     emit pathChanged(path);
+    return true;
 }
 
 void DirectoryBrowserWidget::resetBreadcrumb() {
     m_currentPath.clear();
     m_breadcrumb->clear();
+    exitPathEditMode();
+}
+
+void DirectoryBrowserWidget::enterPathEditMode() {
+    m_pathEdit->setText(m_currentPath);
+    m_pathEdit->selectAll();
+    m_breadcrumb->hide();
+    m_pathEdit->show();
+    m_pathEdit->setFocus();
+}
+
+void DirectoryBrowserWidget::exitPathEditMode() {
+    m_pathEdit->hide();
+    m_breadcrumb->show();
+}
+
+void DirectoryBrowserWidget::onPathEditReturnPressed() {
+    // On failure, navigateTo() already emitted a statusMessage error - stays in edit mode
+    // (not reverted) so the user can see what they typed and correct it, same as Explorer.
+    if (navigateTo(m_pathEdit->text().trimmed()))
+        exitPathEditMode();
 }
 
 void DirectoryBrowserWidget::refresh() {
@@ -137,15 +195,6 @@ bool DirectoryBrowserWidget::isAtRoot(const QString &path) const {
     return path == QString(m_separator) || path.isEmpty();
 }
 
-void DirectoryBrowserWidget::onUpClicked() {
-    if (!isAtRoot(m_currentPath))
-        navigateTo(parentPath(m_currentPath));
-}
-
-void DirectoryBrowserWidget::onBreadcrumbLinkActivated(const QString &link) {
-    navigateTo(link);
-}
-
 void DirectoryBrowserWidget::buildBreadcrumb(const QString &path) {
     QStringList segments = path.split(m_separator, Qt::SkipEmptyParts);
     QString html = QString("<a href=\"%1\">%1</a>").arg(m_separator);
@@ -157,11 +206,13 @@ void DirectoryBrowserWidget::buildBreadcrumb(const QString &path) {
                     .arg(cumulative.toHtmlEscaped())
                     .arg(segment.toHtmlEscaped());
     }
-    m_breadcrumb->setText(html);
+    setBreadcrumbHtml(html);
 }
 
 void DirectoryBrowserWidget::setBreadcrumbHtml(const QString &html) {
-    m_breadcrumb->setText(html);
+    // setHtml(), not setText() - QTextBrowser only registers <a href> anchors (what
+    // anchorAt() needs, see eventFilter) when content goes through the HTML-specific setter.
+    m_breadcrumb->setHtml(html);
 }
 
 void DirectoryBrowserWidget::onDoubleClicked(const QModelIndex &proxyIndex) {

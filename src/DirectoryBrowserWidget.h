@@ -5,25 +5,30 @@
 #include <QModelIndex>
 #include <QWidget>
 
-class QHBoxLayout;
-class QLabel;
+class QLineEdit;
 class QMenu;
-class QPushButton;
 class QSortFilterProxyModel;
 class QTableView;
+class QTextBrowser;
 
-// Shared chrome for both panes (local filesystem and remote FTP/SFTP): a clickable path
-// breadcrumb, an Up button, F5-to-refresh, and a right-click New Folder/Rename/Delete
-// context menu - mirrors ExifBatchEditor's remote browser panel, applied symmetrically to
-// both sides here since Mark 1 FTP's local pane is a real directory browser (not a
-// manually-loaded flat file list like the EXIF editor's was).
+// Shared chrome for both panes (local filesystem and remote FTP/SFTP): an Explorer-style
+// path bar (clickable breadcrumb segments that toggles into a plain editable text field -
+// click empty space in the bar, or type a path directly and press Enter), F5-to-refresh,
+// and a right-click New Folder/Rename/Delete context menu - mirrors ExifBatchEditor's
+// remote browser panel, applied symmetrically to both sides here since Mark 1 FTP's local
+// pane is a real directory browser (not a manually-loaded flat file list like the EXIF
+// editor's was).
 class DirectoryBrowserWidget : public QWidget {
     Q_OBJECT
 public:
     explicit DirectoryBrowserWidget(QChar separator, QWidget *parent = nullptr);
 
     QString currentPath() const { return m_currentPath; }
-    void navigateTo(const QString &path);
+    // Returns false (and emits a statusMessage error) if the path doesn't exist/can't be
+    // listed - callers that care whether navigation actually succeeded (the path bar's own
+    // typed-entry handler, to decide whether to stay in edit mode) check this; everyone
+    // else already ignored the old void return by not using it.
+    bool navigateTo(const QString &path);
     void refresh();
 
     // Internal MIME type used to recognize an in-app drag of remote file paths (for
@@ -67,7 +72,6 @@ protected:
     // own entries are the subclass's responsibility to clear alongside this.
     void resetBreadcrumb();
     QTableView *tableView() const { return m_tableView; }
-    void addToolbarWidget(QWidget *widget);
 
     // Drop-target support (used by the remote pane to accept files dragged from the local
     // pane for upload - the local pane doesn't override acceptsFileDrops(), so it stays a
@@ -95,15 +99,22 @@ protected:
 private slots:
     void onDoubleClicked(const QModelIndex &index);
     void onContextMenuRequested(const QPoint &pos);
-    void onUpClicked();
-    void onBreadcrumbLinkActivated(const QString &link);
+    void onPathEditReturnPressed();
 
 private:
+    // Switches the path bar from breadcrumb display into a plain editable QLineEdit
+    // showing the raw current path (selected, focused) - triggered by clicking empty space
+    // in the breadcrumb (see eventFilter) or could be wired to a future keyboard shortcut.
+    void enterPathEditMode();
+    // Reverts back to breadcrumb display without navigating anywhere - Escape, clicking
+    // away (FocusOut), or a successfully-applied typed path all land here.
+    void exitPathEditMode();
+
     QChar m_separator;
     QString m_currentPath;
     EntryModel *m_model = nullptr;
     QSortFilterProxyModel *m_proxyModel;
-    QLabel *m_breadcrumb;
+    QTextBrowser *m_breadcrumb;
+    QLineEdit *m_pathEdit;
     QTableView *m_tableView;
-    QHBoxLayout *m_toolbarLayout = nullptr;
 };
