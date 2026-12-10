@@ -20,6 +20,12 @@ class LocalBrowserWidget : public DirectoryBrowserWidget {
 public:
     explicit LocalBrowserWidget(QWidget *parent = nullptr);
 
+    // False while showing the virtual "This PC" level itself - currentPath() there is just
+    // the literal sentinel string, not a real filesystem location, so anything that writes
+    // INTO "the current local folder" (e.g. a remote download's destination) needs to check
+    // this first rather than blindly combining it into a bogus path.
+    bool isAtRealPath() const { return !isAtRoot(currentPath()); }
+
 protected:
     bool doListEntries(const QString &path, QString &error) override;
     bool doCreateFolder(const QString &path, QString &error) override;

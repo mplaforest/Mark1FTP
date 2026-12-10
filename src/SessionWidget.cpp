@@ -157,8 +157,20 @@ void SessionWidget::onConnectRequested(const QString &host, int port, const QStr
     ConnectionLogStore::append(
         {QDateTime::currentDateTime(), protocol, host, port, username, true, "Connected."});
 
+    // Looked up once, up front, so both the initial-navigation and auto-save steps below
+    // use the same snapshot rather than querying CredentialStore twice.
+    SavedLogin existing;
+    bool alreadySaved = CredentialStore::findMatching(protocol, host, port, username, existing);
+
     m_client = std::move(client);
     m_remoteBrowser->setClient(m_client.get());
+    // setClient() above already navigated to "/" - re-navigating to a configured Default
+    // Path (File > Servers) overrides that with one extra listing, which is cheap and
+    // keeps RemoteBrowserWidget's own public API/initialPath() untouched. A path that no
+    // longer exists on the server surfaces its own clear error rather than silently
+    // falling back to root.
+    if (alreadySaved && !existing.defaultPath.isEmpty())
+        m_remoteBrowser->navigateTo(existing.defaultPath);
     m_transferManager->setClient(m_client.get());
     m_loginBar->setConnected(true);
     m_loginBar->setSecure(m_client->isSecure(), protocol);
@@ -169,9 +181,8 @@ void SessionWidget::onConnectRequested(const QString &host, int port, const QStr
     // "Save" checkbox. An already-saved site that connected with exactly the same
     // credentials is left untouched entirely (no re-encryption churn, no reordering in
     // the Quick Connect dropdown); one that connected with something different (e.g. a
-    // changed password) is updated in place, preserving whatever alias it already had.
-    SavedLogin existing;
-    bool alreadySaved = CredentialStore::findMatching(protocol, host, port, username, existing);
+    // changed password) is updated in place, preserving whatever alias/default path it
+    // already had.
     AuthMethod authMethod = keyFilePath.isEmpty() ? AuthMethod::Password : AuthMethod::PublicKey;
     bool identical = alreadySaved && existing.password == password &&
                       existing.authMethod == authMethod && existing.keyFilePath == keyFilePath;
@@ -186,6 +197,7 @@ void SessionWidget::onConnectRequested(const QString &host, int port, const QStr
         login.authMethod = authMethod;
         login.keyFilePath = keyFilePath;
         login.alias = alreadySaved ? existing.alias : QString();
+        login.defaultPath = alreadySaved ? existing.defaultPath : QString();
         CredentialStore::saveOrUpdate(login);
         m_loginBar->populateSavedLogins();
     }
@@ -209,6 +221,14 @@ void SessionWidget::onUploadRequested(const QStringList &localPaths, const QStri
 }
 
 void SessionWidget::onDownloadRequested(const QString &remotePath, const QString &fileName) {
+    // Downloading while the local pane is showing "This PC" itself (not a real folder)
+    // would otherwise silently combine into a bogus path (the literal sentinel string plus
+    // a filename) and fail with a confusing "could not create local file" error - caught
+    // here instead with a clear explanation of what to do.
+    if (!m_localBrowser->isAtRealPath()) {
+        emit statusMessage("Navigate to a real folder in the local pane before downloading.", true);
+        return;
+    }
     QString localPath = m_localBrowser->currentPath() + '/' + fileName;
     m_transferManager->enqueueDownload(remotePath, localPath);
 }

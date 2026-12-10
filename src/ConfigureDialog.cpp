@@ -81,6 +81,10 @@ ConfigureDialog::ConfigureDialog(QWidget *parent) : QDialog(parent) {
     passwordRowLayout->addWidget(m_passwordEyeButton);
     form->addRow("Password:", passwordRow);
 
+    m_defaultPathEdit = new QLineEdit(this);
+    m_defaultPathEdit->setPlaceholderText("Leave blank to start at the server root");
+    form->addRow("Default Path:", m_defaultPathEdit);
+
     layout->addLayout(form);
 
     m_sshCheckBox = new QCheckBox("Configure SSH", this);
@@ -173,6 +177,8 @@ void ConfigureDialog::clearFields() {
     m_usernameEdit->clear();
     m_passwordEdit->clear();
     m_passwordEyeButton->setChecked(false);
+    m_defaultPathEdit->clear();
+    m_currentAlias.clear();
 
     m_sshCheckBox->setChecked(false);
     m_keyFileRadio->setChecked(true);
@@ -188,6 +194,8 @@ void ConfigureDialog::loadLogin(const SavedLogin &login) {
     m_usernameEdit->setText(login.username);
     m_passwordEdit->setText(login.password);
     m_passwordEyeButton->setChecked(false);
+    m_defaultPathEdit->setText(login.defaultPath);
+    m_currentAlias = login.alias;
 
     bool usesKey = login.authMethod == AuthMethod::PublicKey;
     m_sshCheckBox->setChecked(usesKey);
@@ -234,6 +242,8 @@ void ConfigureDialog::onSave() {
     login.port = port;
     login.protocol = port == 22 ? RemoteProtocol::Sftp : RemoteProtocol::Ftp;
     login.username = m_usernameEdit->text().trimmed();
+    login.defaultPath = m_defaultPathEdit->text().trimmed();
+    login.alias = m_currentAlias;
 
     if (m_sshCheckBox->isChecked()) {
         login.authMethod = AuthMethod::PublicKey;

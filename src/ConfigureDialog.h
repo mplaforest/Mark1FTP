@@ -42,6 +42,7 @@ private:
     QLineEdit *m_usernameEdit;
     QLineEdit *m_passwordEdit;
     QPushButton *m_passwordEyeButton;
+    QLineEdit *m_defaultPathEdit;
 
     QCheckBox *m_sshCheckBox;
     QWidget *m_sshSection;
@@ -54,4 +55,8 @@ private:
     QPushButton *m_passphraseEyeButton;
 
     QVector<SavedLogin> m_savedLogins;
+    // Alias has no field of its own in this dialog (it's edited in Book Marks instead) -
+    // carried forward from whatever was loaded so saving other changes here doesn't
+    // silently wipe it back to empty.
+    QString m_currentAlias;
 };

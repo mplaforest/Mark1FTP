@@ -126,6 +126,7 @@ QVector<SavedLogin> CredentialStore::load() {
                                                                               : AuthMethod::Password;
         login.keyFilePath = obj.value("keyFilePath").toString();
         login.alias = obj.value("alias").toString();
+        login.defaultPath = obj.value("defaultPath").toString();
         result.push_back(login);
     }
     return result;
@@ -144,6 +145,7 @@ void CredentialStore::writeAll(const QVector<SavedLogin> &logins) {
         obj["authMethod"] = l.authMethod == AuthMethod::PublicKey ? "publickey" : "password";
         obj["keyFilePath"] = l.keyFilePath;
         obj["alias"] = l.alias;
+        obj["defaultPath"] = l.defaultPath;
         array.append(obj);
     }
 

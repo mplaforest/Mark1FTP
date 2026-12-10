@@ -23,6 +23,10 @@ struct SavedLogin {
     // the user has actually given this connection a name.
     QString alias;
 
+    // Set via File > Servers - the remote directory navigated to right after connecting,
+    // instead of "/". Not sensitive, not required; empty means "just use the root".
+    QString defaultPath;
+
     // What the Quick Connect dropdown shows - the alias if one has been assigned,
     // otherwise the same "[FTP] user@host" form as always.
     QString label() const;
