@@ -155,11 +155,19 @@ void DirectoryBrowserWidget::enterPathEditMode() {
     m_breadcrumb->hide();
     m_pathEdit->show();
     m_pathEdit->setFocus();
+    m_pathEdit->update();
 }
 
 void DirectoryBrowserWidget::exitPathEditMode() {
     m_pathEdit->hide();
     m_breadcrumb->show();
+    // Explicit repaint, not just show() - m_breadcrumb has its own setStyleSheet() call
+    // (see the constructor), and this codebase has already hit a real bug once before
+    // where a widget with its own stylesheet silently kept stale painted content after a
+    // visibility/palette change until something else happened to repaint it (see
+    // AppSettings::applyToApplication()'s unpolish/polish loop) - cheap enough to just
+    // force it here too rather than assume show() alone always repaints immediately.
+    m_breadcrumb->update();
 }
 
 void DirectoryBrowserWidget::onPathEditReturnPressed() {
