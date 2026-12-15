@@ -91,6 +91,8 @@ SessionWidget::SessionWidget(QWidget *parent) : QWidget(parent) {
             &SessionWidget::onTransferFinished);
     connect(m_transferManager, &TransferManager::allUploadsFinished, this,
             &SessionWidget::onAllUploadsFinished);
+    connect(m_transferManager, &TransferManager::allDownloadsFinished, this,
+            &SessionWidget::onAllDownloadsFinished);
 }
 
 bool SessionWidget::eventFilter(QObject *watched, QEvent *event) {
@@ -321,19 +323,30 @@ void SessionWidget::onTransferFinished() {
     m_localBrowser->refresh();
 }
 
-// Fires once per upload BATCH (TransferManager only emits this once every upload that was
-// pending at some point has finished), not once per file - a popup after every single file
-// in a multi-file drop would be obnoxious. Uses this session's own widget as the dialog
-// parent so it's clearly tied to the tab it belongs to, same as every other QMessageBox in
-// this app.
-void SessionWidget::onAllUploadsFinished(int succeeded, int failed) {
+// Shared by onAllUploadsFinished/onAllDownloadsFinished below - verb is "uploaded" or
+// "downloaded" so the message reads naturally for whichever direction just finished.
+static void showTransferCompletePopup(QWidget *parent, const QString &verb, int succeeded, int failed) {
     if (failed == 0) {
-        QMessageBox::information(this, "Transfer Complete",
-                                  QString("Upload complete: %1 file(s) uploaded.").arg(succeeded));
+        QMessageBox::information(parent, "Transfer Complete",
+                                  QString("Transfer complete: %1 file(s) %2.").arg(succeeded).arg(verb));
     } else {
-        QMessageBox::warning(this, "Transfer Complete",
-                              QString("Upload finished: %1 of %2 file(s) uploaded successfully.")
+        QMessageBox::warning(parent, "Transfer Complete",
+                              QString("Transfer finished: %1 of %2 file(s) %3 successfully.")
                                   .arg(succeeded)
-                                  .arg(succeeded + failed));
+                                  .arg(succeeded + failed)
+                                  .arg(verb));
     }
+}
+
+// Both fire once per BATCH (TransferManager only emits once every transfer of that kind
+// that was pending at some point has finished), not once per file - a popup after every
+// single file in a multi-file drop/batch would be obnoxious. Uses this session's own
+// widget as the dialog parent so it's clearly tied to the tab it belongs to, same as every
+// other QMessageBox in this app.
+void SessionWidget::onAllUploadsFinished(int succeeded, int failed) {
+    showTransferCompletePopup(this, "uploaded", succeeded, failed);
+}
+
+void SessionWidget::onAllDownloadsFinished(int succeeded, int failed) {
+    showTransferCompletePopup(this, "downloaded", succeeded, failed);
 }

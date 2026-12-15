@@ -35,11 +35,12 @@ signals:
     void itemStatus(qint64 id, const QString &status);
     void transferFinished(); // one file completed (success or failure) - browser should refresh
 
-    // Fires once per UPLOAD batch (not per file) - when the last upload that was pending
-    // at some point finishes, whether that batch was one file or several queued/dropped
-    // together. Downloads don't trigger this - see the "upload complete" popup it drives
-    // in SessionWidget, which was asked for specifically for uploads.
+    // Fire once per UPLOAD/DOWNLOAD batch (not per file) - when the last transfer of that
+    // kind that was pending at some point finishes, whether the batch was one file or
+    // several queued/dropped together. Uploads and downloads are tracked independently -
+    // a batch of one kind finishing doesn't affect a still-in-flight batch of the other.
     void allUploadsFinished(int succeeded, int failed);
+    void allDownloadsFinished(int succeeded, int failed);
 
 private:
     struct Task {
@@ -55,6 +56,24 @@ private:
     void ensureWorkersRunning();
     void workerThreadMain();
 
+    // Tracks one batch (uploads and downloads counted separately, see m_uploadBatch/
+    // m_downloadBatch below) under its own mutex - not atomics, since the "decrement,
+    // check for zero, read-and-reset the tallies" sequence needs to happen as one atomic
+    // step, not three separate ones, or a new enqueue landing in between could interleave
+    // with the reset and undercount the NEXT batch. Resets itself to zero the moment a
+    // batch completes, so a later batch starts counting fresh.
+    struct BatchTracker {
+        std::mutex mutex;
+        int pending = 0;
+        int succeeded = 0;
+        int failed = 0;
+    };
+
+    // Records one task's outcome in the given tracker. Returns true (with succeeded/failed
+    // set to that batch's final tally) exactly once per batch - for whichever task happens
+    // to be the last one pending when it completes.
+    static bool recordBatchOutcome(BatchTracker &batch, bool ok, int &succeeded, int &failed);
+
     IRemoteClient *m_client = nullptr; // not owned
     std::mutex m_mutex;
     std::deque<Task> m_queue;
@@ -62,13 +81,6 @@ private:
     std::atomic<int> m_activeWorkers{0};
     qint64 m_nextId = 1;
 
-    // Tracks one upload batch at a time, under its own mutex (not atomics - the "decrement,
-    // check for zero, read-and-reset the tallies" sequence needs to happen as one atomic
-    // step, not three separate ones, or a new enqueue landing in between could interleave
-    // with the reset and undercount the NEXT batch). Resets to zero the moment a batch
-    // completes, so a later batch starts counting fresh.
-    std::mutex m_batchMutex;
-    int m_pendingUploads = 0;
-    int m_batchUploadSucceeded = 0;
-    int m_batchUploadFailed = 0;
+    BatchTracker m_uploadBatch;
+    BatchTracker m_downloadBatch;
 };

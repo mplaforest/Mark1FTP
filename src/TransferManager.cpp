@@ -26,8 +26,8 @@ void TransferManager::enqueueUpload(const QString &localPath, const QString &rem
         m_queue.push_back(task);
     }
     {
-        std::lock_guard<std::mutex> lock(m_batchMutex);
-        ++m_pendingUploads;
+        std::lock_guard<std::mutex> lock(m_uploadBatch.mutex);
+        ++m_uploadBatch.pending;
     }
     emit itemAdded(task.id, task.fileName, "Upload");
     emit itemStatus(task.id, "Pending");
@@ -46,9 +46,29 @@ void TransferManager::enqueueDownload(const QString &remotePath, const QString &
         std::lock_guard<std::mutex> lock(m_mutex);
         m_queue.push_back(task);
     }
+    {
+        std::lock_guard<std::mutex> lock(m_downloadBatch.mutex);
+        ++m_downloadBatch.pending;
+    }
     emit itemAdded(task.id, task.fileName, "Download");
     emit itemStatus(task.id, "Pending");
     ensureWorkersRunning();
+}
+
+bool TransferManager::recordBatchOutcome(BatchTracker &batch, bool ok, int &succeeded, int &failed) {
+    std::lock_guard<std::mutex> lock(batch.mutex);
+    if (ok)
+        ++batch.succeeded;
+    else
+        ++batch.failed;
+    if (--batch.pending == 0) {
+        succeeded = batch.succeeded;
+        failed = batch.failed;
+        batch.succeeded = 0;
+        batch.failed = 0;
+        return true;
+    }
+    return false;
 }
 
 void TransferManager::ensureWorkersRunning() {
@@ -105,25 +125,13 @@ void TransferManager::workerThreadMain() {
         emit itemStatus(task.id, ok ? "Done" : ("Error: " + error));
         emit transferFinished();
 
+        int succeeded = 0, failed = 0;
         if (task.isUpload) {
-            bool batchDone = false;
-            int succeeded = 0, failed = 0;
-            {
-                std::lock_guard<std::mutex> lock(m_batchMutex);
-                if (ok)
-                    ++m_batchUploadSucceeded;
-                else
-                    ++m_batchUploadFailed;
-                if (--m_pendingUploads == 0) {
-                    batchDone = true;
-                    succeeded = m_batchUploadSucceeded;
-                    failed = m_batchUploadFailed;
-                    m_batchUploadSucceeded = 0;
-                    m_batchUploadFailed = 0;
-                }
-            }
-            if (batchDone)
+            if (recordBatchOutcome(m_uploadBatch, ok, succeeded, failed))
                 emit allUploadsFinished(succeeded, failed);
+        } else {
+            if (recordBatchOutcome(m_downloadBatch, ok, succeeded, failed))
+                emit allDownloadsFinished(succeeded, failed);
         }
     }
 
