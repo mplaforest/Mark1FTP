@@ -35,6 +35,12 @@ signals:
     void itemStatus(qint64 id, const QString &status);
     void transferFinished(); // one file completed (success or failure) - browser should refresh
 
+    // Fires once per UPLOAD batch (not per file) - when the last upload that was pending
+    // at some point finishes, whether that batch was one file or several queued/dropped
+    // together. Downloads don't trigger this - see the "upload complete" popup it drives
+    // in SessionWidget, which was asked for specifically for uploads.
+    void allUploadsFinished(int succeeded, int failed);
+
 private:
     struct Task {
         qint64 id;
@@ -55,4 +61,14 @@ private:
     std::vector<std::thread> m_workers;
     std::atomic<int> m_activeWorkers{0};
     qint64 m_nextId = 1;
+
+    // Tracks one upload batch at a time, under its own mutex (not atomics - the "decrement,
+    // check for zero, read-and-reset the tallies" sequence needs to happen as one atomic
+    // step, not three separate ones, or a new enqueue landing in between could interleave
+    // with the reset and undercount the NEXT batch). Resets to zero the moment a batch
+    // completes, so a later batch starts counting fresh.
+    std::mutex m_batchMutex;
+    int m_pendingUploads = 0;
+    int m_batchUploadSucceeded = 0;
+    int m_batchUploadFailed = 0;
 };

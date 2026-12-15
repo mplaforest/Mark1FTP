@@ -58,6 +58,7 @@ private slots:
     void onTransferItemProgress(qint64 id, qint64 transferred, qint64 total);
     void onTransferItemStatus(qint64 id, const QString &status);
     void onTransferFinished();
+    void onAllUploadsFinished(int succeeded, int failed);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

@@ -15,6 +15,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QMessageBox>
 #include <QProgressBar>
 #include <QSplitter>
 #include <QTableWidget>
@@ -88,6 +89,8 @@ SessionWidget::SessionWidget(QWidget *parent) : QWidget(parent) {
     connect(m_transferManager, &TransferManager::itemStatus, this, &SessionWidget::onTransferItemStatus);
     connect(m_transferManager, &TransferManager::transferFinished, this,
             &SessionWidget::onTransferFinished);
+    connect(m_transferManager, &TransferManager::allUploadsFinished, this,
+            &SessionWidget::onAllUploadsFinished);
 }
 
 bool SessionWidget::eventFilter(QObject *watched, QEvent *event) {
@@ -316,4 +319,21 @@ void SessionWidget::onTransferItemStatus(qint64 id, const QString &status) {
 void SessionWidget::onTransferFinished() {
     m_remoteBrowser->refresh();
     m_localBrowser->refresh();
+}
+
+// Fires once per upload BATCH (TransferManager only emits this once every upload that was
+// pending at some point has finished), not once per file - a popup after every single file
+// in a multi-file drop would be obnoxious. Uses this session's own widget as the dialog
+// parent so it's clearly tied to the tab it belongs to, same as every other QMessageBox in
+// this app.
+void SessionWidget::onAllUploadsFinished(int succeeded, int failed) {
+    if (failed == 0) {
+        QMessageBox::information(this, "Transfer Complete",
+                                  QString("Upload complete: %1 file(s) uploaded.").arg(succeeded));
+    } else {
+        QMessageBox::warning(this, "Transfer Complete",
+                              QString("Upload finished: %1 of %2 file(s) uploaded successfully.")
+                                  .arg(succeeded)
+                                  .arg(succeeded + failed));
+    }
 }

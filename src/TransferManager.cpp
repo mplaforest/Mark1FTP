@@ -25,6 +25,10 @@ void TransferManager::enqueueUpload(const QString &localPath, const QString &rem
         std::lock_guard<std::mutex> lock(m_mutex);
         m_queue.push_back(task);
     }
+    {
+        std::lock_guard<std::mutex> lock(m_batchMutex);
+        ++m_pendingUploads;
+    }
     emit itemAdded(task.id, task.fileName, "Upload");
     emit itemStatus(task.id, "Pending");
     ensureWorkersRunning();
@@ -100,6 +104,27 @@ void TransferManager::workerThreadMain() {
 
         emit itemStatus(task.id, ok ? "Done" : ("Error: " + error));
         emit transferFinished();
+
+        if (task.isUpload) {
+            bool batchDone = false;
+            int succeeded = 0, failed = 0;
+            {
+                std::lock_guard<std::mutex> lock(m_batchMutex);
+                if (ok)
+                    ++m_batchUploadSucceeded;
+                else
+                    ++m_batchUploadFailed;
+                if (--m_pendingUploads == 0) {
+                    batchDone = true;
+                    succeeded = m_batchUploadSucceeded;
+                    failed = m_batchUploadFailed;
+                    m_batchUploadSucceeded = 0;
+                    m_batchUploadFailed = 0;
+                }
+            }
+            if (batchDone)
+                emit allUploadsFinished(succeeded, failed);
+        }
     }
 
     --m_activeWorkers;
