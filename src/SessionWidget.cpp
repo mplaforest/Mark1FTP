@@ -17,6 +17,7 @@
 #include <QHeaderView>
 #include <QMessageBox>
 #include <QProgressBar>
+#include <QPushButton>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QTableWidgetItem>
@@ -61,6 +62,31 @@ SessionWidget::SessionWidget(QWidget *parent) : QWidget(parent) {
     auto *mainSplitter = new QSplitter(Qt::Vertical, this);
     mainSplitter->addWidget(browserSplitter);
 
+    auto *transferPane = new QWidget(this);
+    auto *transferPaneLayout = new QVBoxLayout(transferPane);
+    transferPaneLayout->setContentsMargins(0, 0, 0, 0);
+
+    auto *transferButtonsLayout = new QHBoxLayout();
+    m_pauseButton = new QPushButton(QString::fromUtf8("\xE2\x8F\xB8 Pause"), transferPane); // ⏸
+    m_resumeButton = new QPushButton(QString::fromUtf8("\xE2\x96\xB6 Resume"), transferPane); // ▶
+    m_resumeButton->setStyleSheet("color: green;");
+    m_stopButton = new QPushButton(QString::fromUtf8("\xF0\x9F\x9B\x91 Stop"), transferPane); // 🛑
+    m_retryFailedButton =
+        new QPushButton(QString::fromUtf8("\xF0\x9F\x94\x84 Retry Failed"), transferPane); // 🔄
+    for (QPushButton *button : {m_pauseButton, m_resumeButton, m_stopButton, m_retryFailedButton})
+        button->setEnabled(false);
+    transferButtonsLayout->addWidget(m_pauseButton);
+    transferButtonsLayout->addWidget(m_resumeButton);
+    transferButtonsLayout->addWidget(m_stopButton);
+    transferButtonsLayout->addWidget(m_retryFailedButton);
+    transferButtonsLayout->addStretch();
+    transferPaneLayout->addLayout(transferButtonsLayout);
+
+    connect(m_pauseButton, &QPushButton::clicked, this, &SessionWidget::onPauseClicked);
+    connect(m_resumeButton, &QPushButton::clicked, this, &SessionWidget::onResumeClicked);
+    connect(m_stopButton, &QPushButton::clicked, this, &SessionWidget::onStopClicked);
+    connect(m_retryFailedButton, &QPushButton::clicked, this, &SessionWidget::onRetryFailedClicked);
+
     m_transferTable = new QTableWidget(0, 3, this);
     m_transferTable->setHorizontalHeaderLabels({"File", "Direction", "Status"});
     // Explicit File/Status percentages (see updateTransferColumnWidths) replace the old
@@ -77,7 +103,8 @@ SessionWidget::SessionWidget(QWidget *parent) : QWidget(parent) {
         "QTableWidget { gridline-color: transparent; } QTableWidget::item { padding: 1px; border: none; }");
     m_transferTable->verticalHeader()->setDefaultSectionSize(m_transferTable->fontMetrics().height() + 6);
     m_transferTable->installEventFilter(this);
-    mainSplitter->addWidget(m_transferTable);
+    transferPaneLayout->addWidget(m_transferTable);
+    mainSplitter->addWidget(transferPane);
     mainSplitter->setSizes({780, 120});
 
     layout->addWidget(mainSplitter);
@@ -93,6 +120,8 @@ SessionWidget::SessionWidget(QWidget *parent) : QWidget(parent) {
             &SessionWidget::onAllUploadsFinished);
     connect(m_transferManager, &TransferManager::allDownloadsFinished, this,
             &SessionWidget::onAllDownloadsFinished);
+    connect(m_transferManager, &TransferManager::queueStateChanged, this,
+            &SessionWidget::updateTransferButtons);
 }
 
 bool SessionWidget::eventFilter(QObject *watched, QEvent *event) {
@@ -222,6 +251,8 @@ void SessionWidget::onConnectRequested(const QString &host, int port, const QStr
 }
 
 void SessionWidget::onDisconnectRequested() {
+    m_transferManager->stop();
+    updateTransferButtons();
     m_remoteBrowser->setClient(nullptr);
     m_transferManager->setClient(nullptr);
     if (m_client)
@@ -276,6 +307,15 @@ void SessionWidget::onTransferItemAdded(qint64 id, const QString &fileName, cons
     m_transferTable->insertRow(row);
     m_transferTable->setItem(row, 0, new QTableWidgetItem(fileName));
     m_transferTable->setItem(row, 1, new QTableWidgetItem(direction));
+    ensureProgressBarCell(row);
+
+    m_transferRowById[id] = row;
+}
+
+void SessionWidget::ensureProgressBarCell(int row) {
+    QWidget *existing = m_transferTable->cellWidget(row, 2);
+    if (existing && existing->findChild<QProgressBar *>())
+        return;
 
     // A cell widget set via setCellWidget is normally stretched to fill the entire row
     // height - wrapping the bar in a plain container with a centering layout is what
@@ -290,8 +330,6 @@ void SessionWidget::onTransferItemAdded(qint64 id, const QString &fileName, cons
     containerLayout->setContentsMargins(0, 0, 0, 0);
     containerLayout->addWidget(progressBar, 0, Qt::AlignVCenter);
     m_transferTable->setCellWidget(row, 2, container);
-
-    m_transferRowById[id] = row;
 }
 
 void SessionWidget::onTransferItemProgress(qint64 id, qint64 transferred, qint64 total) {
@@ -310,11 +348,21 @@ void SessionWidget::onTransferItemStatus(qint64 id, const QString &status) {
     if (!m_transferRowById.contains(id))
         return;
     int row = m_transferRowById[id];
-    // Status text replaces the progress bar in the third column once a file finishes, so
-    // "Done"/"Error: ..." is readable instead of staying hidden behind a 100% bar.
-    if (status == "Done" || status.startsWith("Error")) {
+    // Status text replaces the progress bar in the third column once a file reaches a
+    // terminal state, so "Done"/"Error: ..."/"Canceled" is readable instead of staying
+    // hidden behind a 100% (or abandoned) bar.
+    if (status == "Done" || status == "Canceled" || status.startsWith("Error")) {
         m_transferTable->removeCellWidget(row, 2);
         m_transferTable->setItem(row, 2, new QTableWidgetItem(status));
+    } else {
+        // Pending/Uploading/Downloading/Paused all want the live progress bar visible -
+        // Retry Failed moves a row from a terminal "Error: ..." text item back to
+        // "Pending", which needs the bar rebuilt since it was removed above when the item
+        // first failed. takeItem (rather than setItem(row, col, nullptr), whose null
+        // handling isn't a reliable way to clear a cell) removes any leftover text item
+        // first so it doesn't sit underneath/behind the restored bar.
+        delete m_transferTable->takeItem(row, 2);
+        ensureProgressBarCell(row);
     }
 }
 
@@ -349,4 +397,29 @@ void SessionWidget::onAllUploadsFinished(int succeeded, int failed) {
 
 void SessionWidget::onAllDownloadsFinished(int succeeded, int failed) {
     showTransferCompletePopup(this, "downloaded", succeeded, failed);
+}
+
+void SessionWidget::onPauseClicked() {
+    m_transferManager->pause();
+}
+
+void SessionWidget::onResumeClicked() {
+    m_transferManager->resume();
+}
+
+void SessionWidget::onStopClicked() {
+    m_transferManager->stop();
+}
+
+void SessionWidget::onRetryFailedClicked() {
+    m_transferManager->retryFailed();
+}
+
+void SessionWidget::updateTransferButtons() {
+    bool paused = m_transferManager->isPaused();
+    bool hasWork = m_transferManager->hasOutstandingWork();
+    m_pauseButton->setEnabled(hasWork && !paused);
+    m_resumeButton->setEnabled(hasWork && paused);
+    m_stopButton->setEnabled(hasWork);
+    m_retryFailedButton->setEnabled(m_transferManager->hasFailedTasks());
 }

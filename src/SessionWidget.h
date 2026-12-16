@@ -9,6 +9,7 @@
 
 class LocalBrowserWidget;
 class LoginBarWidget;
+class QPushButton;
 class QTableWidget;
 class RemoteBrowserWidget;
 class TransferManager;
@@ -61,6 +62,12 @@ private slots:
     void onAllUploadsFinished(int succeeded, int failed);
     void onAllDownloadsFinished(int succeeded, int failed);
 
+    void onPauseClicked();
+    void onResumeClicked();
+    void onStopClicked();
+    void onRetryFailedClicked();
+    void updateTransferButtons();
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
@@ -70,6 +77,10 @@ private:
     // percentages the moment the window/splitter is resized. Direction is deliberately
     // left alone here (not touched at all) - its width is whatever it already is.
     void updateTransferColumnWidths();
+    // Rebuilds row's progress-bar cell widget if it isn't already showing one - needed
+    // because Retry Failed moves a row back from a terminal "Error: ..." text item to
+    // "Pending", which must look exactly like a freshly-added row again, bar included.
+    void ensureProgressBarCell(int row);
 
 
     LoginBarWidget *m_loginBar;
@@ -77,6 +88,10 @@ private:
     RemoteBrowserWidget *m_remoteBrowser;
     TransferManager *m_transferManager;
     QTableWidget *m_transferTable;
+    QPushButton *m_pauseButton;
+    QPushButton *m_resumeButton;
+    QPushButton *m_stopButton;
+    QPushButton *m_retryFailedButton;
 
     std::unique_ptr<IRemoteClient> m_client;
     QMap<qint64, int> m_transferRowById;

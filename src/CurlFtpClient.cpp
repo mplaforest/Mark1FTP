@@ -31,11 +31,22 @@ size_t readFromFile(char *ptr, size_t size, size_t nmemb, void *userdata) {
 
 struct ProgressContext {
     const TransferProgressCallback *callback;
+    const std::atomic<bool> *cancelFlag = nullptr;
+    // Bytes already accounted for by a prior attempt (resume offset) - ulnow/dlnow only
+    // count bytes moved by THIS attempt, so this is added back in to report the transfer's
+    // true cumulative progress rather than resetting the bar to 0 on every resumed file.
+    curl_off_t baseOffset = 0;
 };
 
 int progressCallback(void *clientp, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal,
                       curl_off_t ulnow) {
     auto *ctx = static_cast<ProgressContext *>(clientp);
+    // A non-zero return aborts the transfer with CURLE_ABORTED_BY_CALLBACK - this is the
+    // only way to interrupt a libcurl transfer already in flight, used by TransferManager
+    // for both Pause and Stop (it tells the two apart afterwards from its own state, not
+    // from anything returned here).
+    if (ctx->cancelFlag && ctx->cancelFlag->load())
+        return 1;
     // ctx->callback is a pointer to the uploadFile/downloadFile parameter, which is
     // always non-null - but the std::function IT POINTS TO can still be empty (a default-
     // constructed/nullptr TransferProgressCallback, as callers that don't care about
@@ -47,9 +58,9 @@ int progressCallback(void *clientp, curl_off_t dltotal, curl_off_t dlnow, curl_o
     // whether the function object itself actually holds a callable target.
     if (ctx->callback && *ctx->callback) {
         if (ultotal > 0)
-            (*ctx->callback)(ulnow, ultotal);
+            (*ctx->callback)(ctx->baseOffset + ulnow, ctx->baseOffset + ultotal);
         else if (dltotal > 0)
-            (*ctx->callback)(dlnow, dltotal);
+            (*ctx->callback)(ctx->baseOffset + dlnow, ctx->baseOffset + dltotal);
     }
     return 0;
 }
@@ -364,9 +375,32 @@ bool CurlFtpClient::listDirectory(const QString &path, std::vector<RemoteEntry> 
     return listWithListCommand(path, out, error);
 }
 
+curl_off_t CurlFtpClient::remoteFileSize(const QString &remotePath) {
+    // A direct CURLOPT_NOBODY request against the file's own URL (libcurl's usual FTP
+    // "HEAD" equivalent, via an implicit SIZE command) turned out to hang indefinitely
+    // against the real test server for a file that doesn't exist yet - exactly the common
+    // case here, since this runs before every fresh (non-resuming) upload too. Listing the
+    // containing directory instead reuses the MLSD/LIST machinery already proven reliable
+    // elsewhere in this file (listDirectory), at the cost of one slightly heavier call.
+    int lastSlash = remotePath.lastIndexOf('/');
+    QString dir = lastSlash <= 0 ? QString("/") : remotePath.left(lastSlash);
+    QString name = remotePath.mid(lastSlash + 1);
+
+    std::vector<RemoteEntry> entries;
+    QString error;
+    if (!listDirectory(dir, entries, error))
+        return 0;
+    for (const RemoteEntry &entry : entries) {
+        if (!entry.isDirectory && entry.name == name)
+            return (curl_off_t)entry.size;
+    }
+    return 0;
+}
+
 bool CurlFtpClient::uploadFile(const QString &localPath, const QString &remoteDirectory,
                                 const QString &remoteFileName,
-                                const TransferProgressCallback &progress, QString &error) {
+                                const TransferProgressCallback &progress, QString &error,
+                                const std::atomic<bool> *cancelFlag) {
     if (!m_curl) {
         error = "Not connected.";
         return false;
@@ -387,7 +421,22 @@ bool CurlFtpClient::uploadFile(const QString &localPath, const QString &remoteDi
         dir += '/';
     QString remotePath = dir + remoteFileName;
 
-    ProgressContext ctx{&progress};
+    // Resume support: if a prior attempt already wrote part of this file, continue from
+    // there instead of restarting at byte 0 - the remote file's own current size is the
+    // only source of truth for how far that attempt got, so no local bookkeeping is kept
+    // between attempts.
+    curl_off_t resumeOffset = remoteFileSize(remotePath);
+    if (resumeOffset > (curl_off_t)fileSize)
+        resumeOffset = 0; // remote is somehow bigger than local - can't trust it, start over
+    if (resumeOffset == (curl_off_t)fileSize) {
+        fclose(file);
+        if (progress)
+            progress(fileSize, fileSize);
+        return true;
+    }
+    fseek(file, (long)resumeOffset, SEEK_SET);
+
+    ProgressContext ctx{&progress, cancelFlag, resumeOffset};
 
     bool ascii = AppSettings::shouldTransferAsAscii(remoteFileName);
     curl_off_t uploadLimit = AppSettings::speedLimitEnabled()
@@ -397,12 +446,16 @@ bool CurlFtpClient::uploadFile(const QString &localPath, const QString &remoteDi
     curl_easy_setopt(m_curl, CURLOPT_URL, baseUrl(remotePath).toUtf8().constData());
     curl_easy_setopt(m_curl, CURLOPT_CUSTOMREQUEST, nullptr);
     curl_easy_setopt(m_curl, CURLOPT_UPLOAD, 1L);
+    // APPE instead of STOR when resuming - the data we send starts at resumeOffset (the
+    // local read position was just seeked to match), so the server simply needs to tack it
+    // onto what it already has rather than overwriting from byte 0.
+    curl_easy_setopt(m_curl, CURLOPT_APPEND, resumeOffset > 0 ? 1L : 0L);
     curl_easy_setopt(m_curl, CURLOPT_TRANSFERTEXT, ascii ? 1L : 0L);
     curl_easy_setopt(m_curl, CURLOPT_MAX_SEND_SPEED_LARGE, uploadLimit);
     curl_easy_setopt(m_curl, CURLOPT_FTP_CREATE_MISSING_DIRS, (long)CURLFTP_CREATE_DIR);
     curl_easy_setopt(m_curl, CURLOPT_READFUNCTION, readFromFile);
     curl_easy_setopt(m_curl, CURLOPT_READDATA, file);
-    curl_easy_setopt(m_curl, CURLOPT_INFILESIZE_LARGE, (curl_off_t)fileSize);
+    curl_easy_setopt(m_curl, CURLOPT_INFILESIZE_LARGE, (curl_off_t)fileSize - resumeOffset);
     curl_easy_setopt(m_curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(m_curl, CURLOPT_XFERINFOFUNCTION, progressCallback);
     curl_easy_setopt(m_curl, CURLOPT_XFERINFODATA, &ctx);
@@ -411,6 +464,7 @@ bool CurlFtpClient::uploadFile(const QString &localPath, const QString &remoteDi
     fclose(file);
 
     curl_easy_setopt(m_curl, CURLOPT_UPLOAD, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_APPEND, 0L);
     curl_easy_setopt(m_curl, CURLOPT_NOPROGRESS, 1L);
     curl_easy_setopt(m_curl, CURLOPT_FTP_CREATE_MISSING_DIRS, (long)CURLFTP_CREATE_DIR_NONE);
     curl_easy_setopt(m_curl, CURLOPT_TRANSFERTEXT, 0L);
@@ -424,19 +478,36 @@ bool CurlFtpClient::uploadFile(const QString &localPath, const QString &remoteDi
 }
 
 bool CurlFtpClient::downloadFile(const QString &remotePath, const QString &localPath,
-                                  const TransferProgressCallback &progress, QString &error) {
+                                  const TransferProgressCallback &progress, QString &error,
+                                  const std::atomic<bool> *cancelFlag) {
     if (!m_curl) {
         error = "Not connected.";
         return false;
     }
 
-    FILE *file = fopen(localPath.toUtf8().constData(), "wb");
+    // Resume support: a partial local file from a prior attempt is continued from its own
+    // current size rather than re-downloaded from scratch - mirrors uploadFile's use of the
+    // REMOTE size as the source of truth, just on the other end of the transfer.
+    curl_off_t remoteSize = remoteFileSize(remotePath);
+    curl_off_t resumeOffset = 0;
+    QFileInfo existingInfo(localPath);
+    if (existingInfo.exists()) {
+        curl_off_t localSize = (curl_off_t)existingInfo.size();
+        if (remoteSize > 0 && localSize >= remoteSize) {
+            if (progress)
+                progress(remoteSize, remoteSize);
+            return true;
+        }
+        resumeOffset = localSize;
+    }
+
+    FILE *file = fopen(localPath.toUtf8().constData(), resumeOffset > 0 ? "ab" : "wb");
     if (!file) {
         error = "Could not create local file: " + localPath;
         return false;
     }
 
-    ProgressContext ctx{&progress};
+    ProgressContext ctx{&progress, cancelFlag, resumeOffset};
 
     bool ascii = AppSettings::shouldTransferAsAscii(QFileInfo(remotePath).fileName());
     curl_off_t downloadLimit = AppSettings::speedLimitEnabled()
@@ -446,6 +517,7 @@ bool CurlFtpClient::downloadFile(const QString &remotePath, const QString &local
     curl_easy_setopt(m_curl, CURLOPT_URL, baseUrl(remotePath).toUtf8().constData());
     curl_easy_setopt(m_curl, CURLOPT_CUSTOMREQUEST, nullptr);
     curl_easy_setopt(m_curl, CURLOPT_UPLOAD, 0L);
+    curl_easy_setopt(m_curl, CURLOPT_RESUME_FROM_LARGE, resumeOffset);
     curl_easy_setopt(m_curl, CURLOPT_TRANSFERTEXT, ascii ? 1L : 0L);
     curl_easy_setopt(m_curl, CURLOPT_MAX_RECV_SPEED_LARGE, downloadLimit);
     curl_easy_setopt(m_curl, CURLOPT_WRITEFUNCTION, writeToFile);
@@ -456,6 +528,7 @@ bool CurlFtpClient::downloadFile(const QString &remotePath, const QString &local
 
     CURLcode res = curl_easy_perform(m_curl);
     fclose(file);
+    curl_easy_setopt(m_curl, CURLOPT_RESUME_FROM_LARGE, (curl_off_t)0);
     curl_easy_setopt(m_curl, CURLOPT_NOPROGRESS, 1L);
     curl_easy_setopt(m_curl, CURLOPT_TRANSFERTEXT, 0L);
     curl_easy_setopt(m_curl, CURLOPT_MAX_RECV_SPEED_LARGE, (curl_off_t)0);

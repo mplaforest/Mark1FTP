@@ -30,10 +30,11 @@ public:
 
     bool uploadFile(const QString &localPath, const QString &remoteDirectory,
                      const QString &remoteFileName, const TransferProgressCallback &progress,
-                     QString &error) override;
+                     QString &error, const std::atomic<bool> *cancelFlag = nullptr) override;
 
     bool downloadFile(const QString &remotePath, const QString &localPath,
-                       const TransferProgressCallback &progress, QString &error) override;
+                       const TransferProgressCallback &progress, QString &error,
+                       const std::atomic<bool> *cancelFlag = nullptr) override;
 
     bool deleteEntry(const QString &path, bool isDirectory, QString &error) override;
     bool renameEntry(const QString &path, const QString &newName, QString &error) override;

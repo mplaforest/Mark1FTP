@@ -173,7 +173,8 @@ bool Sftp2Client::listDirectory(const QString &path, std::vector<RemoteEntry> &o
 
 bool Sftp2Client::uploadFile(const QString &localPath, const QString &remoteDirectory,
                               const QString &remoteFileName,
-                              const TransferProgressCallback &progress, QString &error) {
+                              const TransferProgressCallback &progress, QString &error,
+                              const std::atomic<bool> *cancelFlag) {
     if (!m_sftp) {
         error = "Not connected.";
         return false;
@@ -193,22 +194,61 @@ bool Sftp2Client::uploadFile(const QString &localPath, const QString &remoteDire
         dir += '/';
     QByteArray remotePathUtf8 = (dir + remoteFileName).toUtf8();
 
-    LIBSSH2_SFTP_HANDLE *handle = libssh2_sftp_open(
-        m_sftp, remotePathUtf8.constData(),
-        LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT | LIBSSH2_FXF_TRUNC, 0644);
+    // Resume support: if a prior attempt already wrote part of this file, continue from
+    // there instead of restarting at byte 0 - the remote file's own current size (via
+    // stat, before opening it for write) is the only source of truth for how far that
+    // attempt got, so no local bookkeeping is kept between attempts.
+    LIBSSH2_SFTP_ATTRIBUTES existingAttrs{};
+    long resumeOffset = 0;
+    if (libssh2_sftp_stat(m_sftp, remotePathUtf8.constData(), &existingAttrs) == 0 &&
+        (existingAttrs.flags & LIBSSH2_SFTP_ATTR_SIZE)) {
+        resumeOffset = (long)existingAttrs.filesize;
+        if (resumeOffset > fileSize)
+            resumeOffset = 0; // remote is somehow bigger than local - can't trust it
+    }
+    if (resumeOffset == fileSize) {
+        fclose(file);
+        if (progress)
+            progress((qint64)fileSize, (qint64)fileSize);
+        return true;
+    }
+
+    // TRUNC only on a fresh upload - resuming must open the existing remote file WITHOUT
+    // truncating it, or the very data being resumed from would be wiped out first.
+    unsigned long openFlags = LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT;
+    if (resumeOffset == 0)
+        openFlags |= LIBSSH2_FXF_TRUNC;
+
+    LIBSSH2_SFTP_HANDLE *handle =
+        libssh2_sftp_open(m_sftp, remotePathUtf8.constData(), openFlags, 0644);
     if (!handle) {
         fclose(file);
         error = "Could not create remote file: " + lastSftpError();
         return false;
     }
+    if (resumeOffset > 0) {
+        libssh2_sftp_seek64(handle, (libssh2_uint64_t)resumeOffset);
+        fseek(file, resumeOffset, SEEK_SET);
+    }
 
     SpeedLimiter limiter(AppSettings::speedLimitEnabled() ? (qint64)AppSettings::uploadLimitKiBs() * 1024 : 0);
 
     char buffer[32768];
-    size_t total = 0;
+    size_t total = (size_t)resumeOffset;
     size_t n;
     bool ok = true;
+    if (progress)
+        progress((qint64)total, (qint64)fileSize);
     while ((n = fread(buffer, 1, sizeof(buffer), file)) > 0) {
+        // Checked before each chunk rather than mid-chunk, same discipline as the write-
+        // error check below - a cancel always lands on a clean chunk boundary, so the
+        // remote file's size afterward is always exactly what was actually written, never
+        // a half-written chunk that would corrupt the next resume's offset math.
+        if (cancelFlag && cancelFlag->load()) {
+            error = "Canceled.";
+            ok = false;
+            break;
+        }
         char *p = buffer;
         size_t remaining = n;
         while (remaining > 0) {
@@ -235,7 +275,8 @@ bool Sftp2Client::uploadFile(const QString &localPath, const QString &remoteDire
 }
 
 bool Sftp2Client::downloadFile(const QString &remotePath, const QString &localPath,
-                                const TransferProgressCallback &progress, QString &error) {
+                                const TransferProgressCallback &progress, QString &error,
+                                const std::atomic<bool> *cancelFlag) {
     if (!m_sftp) {
         error = "Not connected.";
         return false;
@@ -246,14 +287,31 @@ bool Sftp2Client::downloadFile(const QString &remotePath, const QString &localPa
     libssh2_sftp_stat(m_sftp, remotePathUtf8.constData(), &attrs);
     qint64 totalSize = (attrs.flags & LIBSSH2_SFTP_ATTR_SIZE) ? (qint64)attrs.filesize : 0;
 
+    // Resume support: a partial local file from a prior attempt is continued from its own
+    // current size rather than re-downloaded from scratch - mirrors uploadFile's use of
+    // the REMOTE size as the source of truth, just on the other end of the transfer.
+    qint64 resumeOffset = 0;
+    QFileInfo localInfo(localPath);
+    if (localInfo.exists()) {
+        qint64 localSize = localInfo.size();
+        if (totalSize > 0 && localSize >= totalSize) {
+            if (progress)
+                progress(totalSize, totalSize);
+            return true;
+        }
+        resumeOffset = localSize;
+    }
+
     LIBSSH2_SFTP_HANDLE *handle =
         libssh2_sftp_open(m_sftp, remotePathUtf8.constData(), LIBSSH2_FXF_READ, 0);
     if (!handle) {
         error = "Could not open remote file: " + lastSftpError();
         return false;
     }
+    if (resumeOffset > 0)
+        libssh2_sftp_seek64(handle, (libssh2_uint64_t)resumeOffset);
 
-    FILE *file = fopen(localPath.toUtf8().constData(), "wb");
+    FILE *file = fopen(localPath.toUtf8().constData(), resumeOffset > 0 ? "ab" : "wb");
     if (!file) {
         libssh2_sftp_close(handle);
         error = "Could not create local file: " + localPath;
@@ -263,10 +321,20 @@ bool Sftp2Client::downloadFile(const QString &remotePath, const QString &localPa
     SpeedLimiter limiter(AppSettings::speedLimitEnabled() ? (qint64)AppSettings::downloadLimitKiBs() * 1024 : 0);
 
     char buffer[32768];
-    ssize_t n;
-    qint64 total = 0;
+    ssize_t n = 0;
+    qint64 total = resumeOffset;
     bool ok = true;
-    while ((n = libssh2_sftp_read(handle, buffer, sizeof(buffer))) > 0) {
+    if (progress)
+        progress(total, totalSize);
+    while (true) {
+        if (cancelFlag && cancelFlag->load()) {
+            error = "Canceled.";
+            ok = false;
+            break;
+        }
+        n = libssh2_sftp_read(handle, buffer, sizeof(buffer));
+        if (n <= 0)
+            break;
         if (fwrite(buffer, 1, (size_t)n, file) != (size_t)n) {
             error = "Could not write local file.";
             ok = false;
@@ -277,7 +345,7 @@ bool Sftp2Client::downloadFile(const QString &remotePath, const QString &localPa
         if (progress)
             progress(total, totalSize);
     }
-    if (n < 0) {
+    if (ok && n < 0) {
         error = "Read failed: " + lastSftpError();
         ok = false;
     }

@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QString>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -88,12 +89,22 @@ public:
     virtual bool listDirectory(const QString &path, std::vector<RemoteEntry> &out,
                                 QString &error) = 0;
 
+    // cancelFlag, when non-null, is polled during the transfer; the implementation aborts
+    // and returns false as soon as it turns true (TransferManager is the only caller that
+    // ever passes one - it uses the SAME flag for both Pause and Stop, telling the two
+    // apart afterwards from its own pause/stop state rather than from anything returned
+    // here). Resume is automatic and needs no separate parameter: every call - fresh,
+    // retried, or resumed after a pause - checks the remote file's own current size first
+    // and continues from there, so the remote side is always the single source of truth
+    // for how far a prior attempt got.
     virtual bool uploadFile(const QString &localPath, const QString &remoteDirectory,
                              const QString &remoteFileName,
-                             const TransferProgressCallback &progress, QString &error) = 0;
+                             const TransferProgressCallback &progress, QString &error,
+                             const std::atomic<bool> *cancelFlag = nullptr) = 0;
 
     virtual bool downloadFile(const QString &remotePath, const QString &localPath,
-                               const TransferProgressCallback &progress, QString &error) = 0;
+                               const TransferProgressCallback &progress, QString &error,
+                               const std::atomic<bool> *cancelFlag = nullptr) = 0;
 
     virtual bool deleteEntry(const QString &path, bool isDirectory, QString &error) = 0;
     virtual bool renameEntry(const QString &path, const QString &newName, QString &error) = 0;
