@@ -1,6 +1,9 @@
 build/
 build-macos/
 build-linux/
+
+# Local-only working agreement (names internal SSH hosts) - deliberately not committed.
+CLAUDE.md
 *.obj
 *.exe
 *.dll
