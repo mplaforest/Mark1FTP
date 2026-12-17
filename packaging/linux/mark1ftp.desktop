@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Mark 1 FTP
+Comment=Cross-platform FTP/SFTP client
+Exec=Mark1Ftp
+Icon=mark1ftp
+Categories=Network;FileTransfer;
+Terminal=false

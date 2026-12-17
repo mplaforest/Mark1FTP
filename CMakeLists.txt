@@ -9,8 +9,19 @@ set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 find_package(CURL REQUIRED)
-find_package(libssh2 CONFIG REQUIRED)
 find_package(OpenSSL REQUIRED)
+
+# vcpkg (Windows) and Homebrew (macOS) both ship a libssh2 CMake config package, but the
+# Fedora/RHEL libssh2-devel RPM only ships a pkg-config (.pc) file - fall back to that so
+# this configures on a plain distro-packaged toolchain too, not just vcpkg/Homebrew. Either
+# path ends up with the same Libssh2::libssh2 target so the rest of this file doesn't need
+# to care which one was actually used.
+find_package(libssh2 CONFIG QUIET)
+if(NOT libssh2_FOUND)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(LIBSSH2 REQUIRED IMPORTED_TARGET libssh2)
+    add_library(Libssh2::libssh2 ALIAS PkgConfig::LIBSSH2)
+endif()
 
 qt_standard_project_setup()
 

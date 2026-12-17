@@ -1,5 +1,6 @@
 build/
 build-macos/
+build-linux/
 *.obj
 *.exe
 *.dll
@@ -8,3 +9,9 @@ build-macos/
 # The compiled Windows installer IS meant to be committed/distributed, unlike every other
 # *.exe in this repo (which is always just a local dev build artifact).
 !installer/output/*.exe
+
+# Third-party build tools build-appimage.sh downloads on demand - not Mark1Ftp's own
+# output, re-fetched fresh each build rather than committed.
+packaging/linux/linuxdeploy.AppImage
+packaging/linux/linuxdeploy-plugin-qt.AppImage
+packaging/linux/mark1ftp.png
