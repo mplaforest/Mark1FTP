@@ -37,6 +37,10 @@ if [ ! -x "$LINUXDEPLOY_QT" ]; then
 fi
 
 cp "$ROOT/assets/icon.png" "$ROOT/packaging/linux/mark1ftp.png"
+# appimagetool refuses to package a .desktop file that isn't group/other-executable
+# (AppImages run as whoever downloaded them, not whoever built them) - a plain git
+# checkout/tar extraction doesn't guarantee that bit is set.
+chmod 755 "$ROOT/packaging/linux/mark1ftp.desktop"
 
 "$LINUXDEPLOY" \
     --appdir "$APPDIR" \
