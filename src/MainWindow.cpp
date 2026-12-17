@@ -11,6 +11,7 @@
 #include <QActionGroup>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QStatusBar>
 #include <QTabBar>
 #include <QTabWidget>
@@ -22,8 +23,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
 
     // QMainWindow always renders its menu bar above the central widget (the tab bar, and
     // each tab's own login bar inside that, live inside this), so this satisfies "a menu
-    // bar above the connection bar" with no extra layout work needed. About is still just
-    // a placeholder.
+    // bar above the connection bar" with no extra layout work needed.
     QMenu *fileMenu = menuBar()->addMenu("File");
     QAction *serversAction = fileMenu->addAction("Servers");
     connect(serversAction, &QAction::triggered, this, [this]() {
@@ -85,7 +85,33 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(logsAction, &QAction::triggered, this, [this]() { LogsDialog(this).exec(); });
 
     QMenu *helpMenu = menuBar()->addMenu("Help");
-    helpMenu->addAction("About");
+    QAction *aboutAction = helpMenu->addAction("About");
+    connect(aboutAction, &QAction::triggered, this, [this]() {
+        QMessageBox::about(this, "About Mark 1 FTP",
+            "<h3>Mark 1 FTP 1.0.0</h3>"
+            "<p>A cross-platform FTP, FTPS, and SFTP client for browsing, uploading, and "
+            "downloading files between your computer and a remote server.</p>"
+            "<p><b>Connecting</b><br>"
+            "Supports plain FTP, FTPS (TLS, auto-negotiated with a certificate accept/deny "
+            "prompt and a remembered trust store), and SFTP with either a password or an "
+            "SSH private key. Saved sites appear in the Quick Connect dropdown and can be "
+            "named, defaulted to a starting remote folder, and managed from File &gt; "
+            "Book Marks and File &gt; Servers. Multiple sessions can be open at once as "
+            "separate tabs.</p>"
+            "<p><b>Browsing and transferring</b><br>"
+            "Side-by-side local and remote file browsers support navigation, drag-and-drop, "
+            "and double-click to upload or download, including whole-folder operations. "
+            "Transfers appear in a queue with per-file progress, and can be paused, "
+            "resumed, stopped, or retried if a transfer fails - resuming continues an "
+            "interrupted file from the exact byte where it left off rather than starting "
+            "over. Several transfers run at once (configurable under Transfer &gt; "
+            "Concurrent Transfers), and upload/download speed can be capped under "
+            "Transfer &gt; Speed.</p>"
+            "<p><b>Other features</b><br>"
+            "Transfer &gt; Logs keeps a history of connection attempts; File &gt; Settings "
+            "controls the application's light/dark theme and font.</p>"
+            "<p>By Mark LaForest.</p>");
+    });
 
     m_tabs = new QTabWidget(this);
     m_tabs->setTabsClosable(true);
