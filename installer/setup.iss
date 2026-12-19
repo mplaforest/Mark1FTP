@@ -1,5 +1,5 @@
 #define MyAppName "Mark 1 FTP"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "Mark LaForest"
 #define MyAppExeName "Mark1Ftp.exe"
 

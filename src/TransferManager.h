@@ -2,10 +2,13 @@
 
 #include "RemoteClient.h"
 
+#include <QHash>
 #include <QObject>
+#include <QSet>
 
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -51,6 +54,33 @@ public:
     bool hasFailedTasks();
     bool hasOutstandingWork(); // pending queue non-empty, or a worker is still active
 
+    // What to do about a file whose name already exists at the destination - asked via
+    // conflictPrompt the first time a genuinely new (never-before-attempted) task turns
+    // out to collide with something already there. The "All" variants apply for the rest
+    // of the current batch only (reset whenever a fresh batch starts - see enqueueUpload/
+    // enqueueDownload), never permanently across unrelated future transfers.
+    enum class ConflictChoice { Overwrite, Skip, OverwriteAll, SkipAll };
+
+    // Supplies the Overwrite/Skip/Overwrite All/Skip All prompt - wired once by
+    // SessionWidget. Called from whichever WORKER thread needs an answer via
+    // QMetaObject::invokeMethod(..., Qt::BlockingQueuedConnection), which runs it on this
+    // object's own (GUI) thread and blocks only the calling worker until it returns - safe
+    // to show a real Qt dialog from inside it. Left null-safe (defaults to Overwrite, the
+    // old pre-conflict-check behavior) so this class has no hard dependency on any
+    // particular dialog implementation.
+    std::function<ConflictChoice(const QString &fileName)> conflictPrompt;
+
+    // Cumulative across the whole connected session (since the last resetSessionTally()
+    // call - see SessionWidget::onConnectRequested), NOT reset when a fresh batch clears
+    // the transfer table's rows - this is what lets a session-wide tally label keep
+    // counting across multiple upload/download batches even though the table itself only
+    // ever shows the current and most recent ones.
+    int sessionUploadedCount() const { return m_sessionUploaded.load(); }
+    int sessionUploadFailedCount() const { return m_sessionUploadFailed.load(); }
+    int sessionDownloadedCount() const { return m_sessionDownloaded.load(); }
+    int sessionDownloadFailedCount() const { return m_sessionDownloadFailed.load(); }
+    void resetSessionTally();
+
 signals:
     void itemAdded(qint64 id, const QString &fileName, const QString &direction);
     void itemProgress(qint64 id, qint64 transferred, qint64 total);
@@ -71,8 +101,22 @@ signals:
     // itself.
     void queueStateChanged();
 
+    // Fired the instant a task reaches Done - SessionWidget removes its row from the
+    // transfer table entirely rather than just updating its status text, so a completed
+    // transfer doesn't linger in the list. Error/Canceled/Skipped rows are deliberately
+    // NOT removed this way (still reported via itemStatus) since those need the user's
+    // attention (Retry Failed, reviewing what was skipped).
+    void itemRemoved(qint64 id);
+
+    // Fired right before the first task of a genuinely fresh batch is added (nothing else
+    // pending or active anywhere in the queue at that moment) - SessionWidget clears the
+    // whole transfer table in response, so old Error/Canceled/Skipped rows from a previous,
+    // already-finished batch don't just accumulate forever. Does NOT fire for a file
+    // dropped onto an already-running/paused queue, which still just appends as before.
+    void batchReset();
+
 private:
-    enum class TaskState { Pending, Active, Paused, Done, Error, Canceled };
+    enum class TaskState { Pending, Active, Paused, Done, Error, Canceled, Skipped };
 
     struct Task {
         qint64 id;
@@ -83,6 +127,10 @@ private:
         QString remotePath;    // download source (full path)
         QString fileName;      // for display
         TaskState state = TaskState::Pending;
+        // Set the first (and only the first) time this task is dequeued for transfer -
+        // guards the name-conflict check so a file the user already made a decision about
+        // doesn't get asked again on every Pause/Resume or Retry Failed of the SAME task.
+        bool conflictChecked = false;
     };
 
     void ensureWorkersRunning();
@@ -92,6 +140,21 @@ private:
     // gives any work enqueued during the drain a chance to start - see stop()'s own comment.
     void onWorkerExiting();
     void updateCancelFlag(); // recomputes m_cancelFlag from pause/stop request state
+
+    // Emits batchReset() and clears all per-batch conflict state exactly once, the moment
+    // the first task of a genuinely fresh batch is about to be added - shared by
+    // enqueueUpload/enqueueDownload so both directions reset the same way.
+    void resetBatchStateIfIdle();
+
+    // Checked once per task, the first time it's actually dequeued for transfer (see
+    // Task::conflictChecked). A destination already occupied by this exact name is NOT
+    // necessarily the same file as a prior paused/failed attempt of THIS task (that case
+    // never reaches here - conflictChecked is already true by then); it could just as
+    // easily be a completely unrelated file that happens to share a name. Blindly
+    // resuming/overwriting onto that would silently corrupt it, so this asks before ever
+    // touching it. Returns false if the task should be Skipped instead of transferred.
+    bool resolveConflict(IRemoteClient *client, qint64 id, const Task &task);
+    ConflictChoice decideConflictChoice(const QString &fileName); // call only while m_conflictMutex is held
 
     // Tracks one batch (uploads and downloads counted separately, see m_uploadBatch/
     // m_downloadBatch below) under its own mutex - not atomics, since the "decrement,
@@ -135,4 +198,26 @@ private:
 
     BatchTracker m_uploadBatch;
     BatchTracker m_downloadBatch;
+
+    // Session-wide tallies - see sessionUploadedCount() etc. above. Plain atomics (not
+    // behind m_mutex) since they're simple independent counters, incremented from whichever
+    // worker thread just settled a task and read from the GUI thread for display.
+    std::atomic<int> m_sessionUploaded{0};
+    std::atomic<int> m_sessionUploadFailed{0};
+    std::atomic<int> m_sessionDownloaded{0};
+    std::atomic<int> m_sessionDownloadFailed{0};
+
+    // Per-BATCH conflict-resolution state, reset together in resetBatchStateIfIdle():
+    // m_batchOverwriteAll remembers an "All" choice for the rest of this batch only, never
+    // persisting into an unrelated later batch; m_existingNamesByDir caches one directory
+    // listing per remote upload folder actually touched this batch rather than re-listing
+    // per file (downloads need no such cache - a destination conflict there is just a
+    // local QFileInfo::exists() check, no network round trip). Guarded by its own mutex,
+    // separate from m_mutex, so a slow directory listing or a modal prompt waiting on the
+    // user never blocks unrelated queue operations (enqueue/pause/stop/other workers
+    // dequeuing their own next task) - only another worker that ALSO needs to resolve a
+    // conflict waits here.
+    std::mutex m_conflictMutex;
+    int m_batchOverwriteAll = 0; // 0 = ask each time, 1 = always overwrite, 2 = always skip
+    QHash<QString, QSet<QString>> m_existingNamesByDir;
 };

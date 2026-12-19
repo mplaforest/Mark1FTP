@@ -53,6 +53,8 @@ add_executable(Mark1Ftp
     src/LoginBarWidget.cpp
     src/TransferManager.h
     src/TransferManager.cpp
+    src/TransferConflictDialog.h
+    src/TransferConflictDialog.cpp
     src/FolderIcon.h
     src/FolderIcon.cpp
     src/CertificateTrustStore.h
@@ -110,8 +112,8 @@ if(APPLE)
     set_target_properties(Mark1Ftp PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_GUI_IDENTIFIER com.marklaforest.mark1ftp
-        MACOSX_BUNDLE_BUNDLE_VERSION "1.0.0"
-        MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0.0"
+        MACOSX_BUNDLE_BUNDLE_VERSION "2.0.0"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "2.0.0"
     )
 
     # build-dmg.sh runs iconutil to turn packaging/macos/AppIcon.iconset (committed, built

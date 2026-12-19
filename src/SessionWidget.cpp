@@ -8,6 +8,7 @@
 #include "LoginBarWidget.h"
 #include "RemoteBrowserWidget.h"
 #include "Sftp2Client.h"
+#include "TransferConflictDialog.h"
 #include "TransferManager.h"
 
 #include <QDateTime>
@@ -15,6 +16,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QLabel>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
@@ -104,6 +106,11 @@ SessionWidget::SessionWidget(QWidget *parent) : QWidget(parent) {
     m_transferTable->verticalHeader()->setDefaultSectionSize(m_transferTable->fontMetrics().height() + 6);
     m_transferTable->installEventFilter(this);
     transferPaneLayout->addWidget(m_transferTable);
+
+    m_sessionTallyLabel = new QLabel(transferPane);
+    m_sessionTallyLabel->setStyleSheet("color: gray;");
+    transferPaneLayout->addWidget(m_sessionTallyLabel);
+
     mainSplitter->addWidget(transferPane);
     mainSplitter->setSizes({780, 120});
 
@@ -114,6 +121,9 @@ SessionWidget::SessionWidget(QWidget *parent) : QWidget(parent) {
     connect(m_transferManager, &TransferManager::itemProgress, this,
             &SessionWidget::onTransferItemProgress);
     connect(m_transferManager, &TransferManager::itemStatus, this, &SessionWidget::onTransferItemStatus);
+    connect(m_transferManager, &TransferManager::itemRemoved, this,
+            &SessionWidget::onTransferItemRemoved);
+    connect(m_transferManager, &TransferManager::batchReset, this, &SessionWidget::onBatchReset);
     connect(m_transferManager, &TransferManager::transferFinished, this,
             &SessionWidget::onTransferFinished);
     connect(m_transferManager, &TransferManager::allUploadsFinished, this,
@@ -122,6 +132,17 @@ SessionWidget::SessionWidget(QWidget *parent) : QWidget(parent) {
             &SessionWidget::onAllDownloadsFinished);
     connect(m_transferManager, &TransferManager::queueStateChanged, this,
             &SessionWidget::updateTransferButtons);
+
+    // Shows a real Qt dialog, so must run on the GUI thread - TransferManager marshals the
+    // call here via QMetaObject::invokeMethod(..., Qt::BlockingQueuedConnection) from
+    // whichever worker thread needs the answer (see decideConflictChoice's own comment).
+    m_transferManager->conflictPrompt = [this](const QString &fileName) {
+        TransferConflictDialog dialog(fileName, this);
+        dialog.exec();
+        return dialog.result();
+    };
+
+    updateSessionTallyLabel();
 }
 
 bool SessionWidget::eventFilter(QObject *watched, QEvent *event) {
@@ -219,6 +240,10 @@ void SessionWidget::onConnectRequested(const QString &host, int port, const QStr
     if (alreadySaved && !existing.defaultPath.isEmpty())
         m_remoteBrowser->navigateTo(existing.defaultPath);
     m_transferManager->setClient(m_client.get());
+    // A fresh connection is a fresh FTP/SFTP session - the cumulative tally at the bottom
+    // of the transfer pane starts over, rather than carrying a total across unrelated sites.
+    m_transferManager->resetSessionTally();
+    updateSessionTallyLabel();
     m_loginBar->setConnected(true);
     m_loginBar->setSecure(m_client->isSecure(), protocol);
     emit statusMessage("Connected to " + host + ".", false);
@@ -351,7 +376,7 @@ void SessionWidget::onTransferItemStatus(qint64 id, const QString &status) {
     // Status text replaces the progress bar in the third column once a file reaches a
     // terminal state, so "Done"/"Error: ..."/"Canceled" is readable instead of staying
     // hidden behind a 100% (or abandoned) bar.
-    if (status == "Done" || status == "Canceled" || status.startsWith("Error")) {
+    if (status == "Done" || status == "Canceled" || status == "Skipped" || status.startsWith("Error")) {
         m_transferTable->removeCellWidget(row, 2);
         m_transferTable->setItem(row, 2, new QTableWidgetItem(status));
     } else {
@@ -364,26 +389,49 @@ void SessionWidget::onTransferItemStatus(qint64 id, const QString &status) {
         delete m_transferTable->takeItem(row, 2);
         ensureProgressBarCell(row);
     }
+    if (status.startsWith("Error"))
+        updateSessionTallyLabel();
+}
+
+void SessionWidget::onTransferItemRemoved(qint64 id) {
+    if (!m_transferRowById.contains(id))
+        return;
+    int removedRow = m_transferRowById.take(id);
+    m_transferTable->removeRow(removedRow);
+    // Every other cached row index past the one just removed shifted up by one - fix them
+    // all up now rather than ever looking one up stale later.
+    for (auto it = m_transferRowById.begin(); it != m_transferRowById.end(); ++it) {
+        if (it.value() > removedRow)
+            --it.value();
+    }
+    updateSessionTallyLabel();
+}
+
+void SessionWidget::onBatchReset() {
+    m_transferTable->setRowCount(0);
+    m_transferRowById.clear();
+}
+
+// Cumulative across the whole connected session (see TransferManager::sessionUploadedCount
+// etc. - NOT reset by a fresh batch clearing the transfer table), shown as a persistent
+// line at the bottom of the transfer pane so the user can see a running total without it
+// ever being cleared alongside file rows.
+void SessionWidget::updateSessionTallyLabel() {
+    int upOk = m_transferManager->sessionUploadedCount();
+    int upFailed = m_transferManager->sessionUploadFailedCount();
+    int downOk = m_transferManager->sessionDownloadedCount();
+    int downFailed = m_transferManager->sessionDownloadFailedCount();
+    int totalFailed = upFailed + downFailed;
+
+    QString text = QString("Session total: %1 uploaded, %2 downloaded.").arg(upOk).arg(downOk);
+    if (totalFailed > 0)
+        text += QString(" %1 failed.").arg(totalFailed);
+    m_sessionTallyLabel->setText(text);
 }
 
 void SessionWidget::onTransferFinished() {
     m_remoteBrowser->refresh();
     m_localBrowser->refresh();
-}
-
-// Shared by onAllUploadsFinished/onAllDownloadsFinished below - verb is "uploaded" or
-// "downloaded" so the message reads naturally for whichever direction just finished.
-static void showTransferCompletePopup(QWidget *parent, const QString &verb, int succeeded, int failed) {
-    if (failed == 0) {
-        QMessageBox::information(parent, "Transfer Complete",
-                                  QString("Transfer complete: %1 file(s) %2.").arg(succeeded).arg(verb));
-    } else {
-        QMessageBox::warning(parent, "Transfer Complete",
-                              QString("Transfer finished: %1 of %2 file(s) %3 successfully.")
-                                  .arg(succeeded)
-                                  .arg(succeeded + failed)
-                                  .arg(verb));
-    }
 }
 
 // Both fire once per BATCH (TransferManager only emits once every transfer of that kind
@@ -392,11 +440,15 @@ static void showTransferCompletePopup(QWidget *parent, const QString &verb, int 
 // widget as the dialog parent so it's clearly tied to the tab it belongs to, same as every
 // other QMessageBox in this app.
 void SessionWidget::onAllUploadsFinished(int succeeded, int failed) {
-    showTransferCompletePopup(this, "uploaded", succeeded, failed);
+    QMessageBox::information(this, "Transfer Complete", "The upload is complete.");
+    Q_UNUSED(succeeded);
+    Q_UNUSED(failed);
 }
 
 void SessionWidget::onAllDownloadsFinished(int succeeded, int failed) {
-    showTransferCompletePopup(this, "downloaded", succeeded, failed);
+    QMessageBox::information(this, "Transfer Complete", "The download is complete.");
+    Q_UNUSED(succeeded);
+    Q_UNUSED(failed);
 }
 
 void SessionWidget::onPauseClicked() {

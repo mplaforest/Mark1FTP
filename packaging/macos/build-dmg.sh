@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 BUILD_DIR="build-macos"
-VERSION="1.0.0"
+VERSION="2.0.0"
 
 PREFIX_PATH="$(brew --prefix qt@6);$(brew --prefix curl);$(brew --prefix libssh2);$(brew --prefix openssl@3)"
 

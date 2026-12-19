@@ -18,7 +18,7 @@
 #include <QToolButton>
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
-    setWindowTitle("Mark 1 FTP v1.0.0");
+    setWindowTitle("Mark 1 FTP v2.0.0");
     resize(1400, 900);
 
     // QMainWindow always renders its menu bar above the central widget (the tab bar, and
@@ -88,7 +88,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     QAction *aboutAction = helpMenu->addAction("About");
     connect(aboutAction, &QAction::triggered, this, [this]() {
         QMessageBox::about(this, "About Mark 1 FTP",
-            "<h3>Mark 1 FTP 1.0.0</h3>"
+            "<h3>Mark 1 FTP 2.0.0</h3>"
             "<p>A cross-platform FTP, FTPS, and SFTP client for browsing, uploading, and "
             "downloading files between your computer and a remote server.</p>"
             "<p><b>Connecting</b><br>"

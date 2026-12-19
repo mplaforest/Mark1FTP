@@ -9,6 +9,7 @@
 
 class LocalBrowserWidget;
 class LoginBarWidget;
+class QLabel;
 class QPushButton;
 class QTableWidget;
 class RemoteBrowserWidget;
@@ -58,6 +59,8 @@ private slots:
     void onTransferItemAdded(qint64 id, const QString &fileName, const QString &direction);
     void onTransferItemProgress(qint64 id, qint64 transferred, qint64 total);
     void onTransferItemStatus(qint64 id, const QString &status);
+    void onTransferItemRemoved(qint64 id);
+    void onBatchReset();
     void onTransferFinished();
     void onAllUploadsFinished(int succeeded, int failed);
     void onAllDownloadsFinished(int succeeded, int failed);
@@ -81,13 +84,14 @@ private:
     // because Retry Failed moves a row back from a terminal "Error: ..." text item to
     // "Pending", which must look exactly like a freshly-added row again, bar included.
     void ensureProgressBarCell(int row);
-
+    void updateSessionTallyLabel();
 
     LoginBarWidget *m_loginBar;
     LocalBrowserWidget *m_localBrowser;
     RemoteBrowserWidget *m_remoteBrowser;
     TransferManager *m_transferManager;
     QTableWidget *m_transferTable;
+    QLabel *m_sessionTallyLabel;
     QPushButton *m_pauseButton;
     QPushButton *m_resumeButton;
     QPushButton *m_stopButton;
